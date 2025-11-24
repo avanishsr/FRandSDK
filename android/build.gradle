@@ -1,0 +1,52 @@
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:8.6.0'
+        classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:1.9.24'
+    }
+}
+
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+    
+    // Set up Flutter extension early for plugin projects only
+    // Workaround for file_picker plugin that tries to access flutter.compileSdkVersion
+    // Skip the app project as Flutter plugin handles it
+    beforeEvaluate { proj ->
+        if (proj.name != 'app' && !proj.extensions.findByName('flutter')) {
+            def flutterExtension = new Object() {
+                def compileSdkVersion = 35
+                def minSdkVersion = 21
+                def targetSdkVersion = 35
+                def ndkVersion = null
+                def versionCode = 1
+                def versionName = '1.0'
+            }
+            
+            try {
+                proj.extensions.add('flutter', flutterExtension)
+            } catch (Exception ignored) {
+                // Extension might already exist
+            }
+            proj.ext.flutter = flutterExtension
+            proj.metaClass.flutter = flutterExtension
+        }
+    }
+}
+
+rootProject.layout.buildDirectory.set(file("../build"))
+
+subprojects {
+    project.layout.buildDirectory.set(rootProject.layout.buildDirectory.dir("${project.name}"))
+}
+
+tasks.register("clean", Delete) {
+    delete rootProject.layout.buildDirectory
+}
+      

@@ -1,0 +1,1345 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+import 'package:gal/gal.dart';
+import 'package:intl/intl.dart';
+
+import 'home_tab.dart';
+import '../services/vehicle_service.dart';
+
+final DateFormat _vehicleDateFormat = DateFormat('dd MMM yyyy');
+
+class VehicleTab extends StatefulWidget {
+  const VehicleTab({super.key});
+
+  @override
+  State<VehicleTab> createState() => _VehicleTabState();
+}
+
+class _VehicleTabState extends State<VehicleTab> {
+  final VehicleService _vehicleService = VehicleService();
+  final TextEditingController _searchController = TextEditingController();
+  final Map<String, String> _statusOptions = const {
+    'pending': 'Awaiting Approval',
+    'approved': 'Approved',
+    'rejected': 'Reject',
+  };
+
+  List<Map<String, dynamic>> _vehicles = [];
+  bool _isLoading = true;
+  bool _isDeleting = false;
+  String? _errorMessage;
+  String _searchQuery = '';
+  String? _statusFilter;
+  String? _typeFilter;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadVehicles();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadVehicles() async {
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+
+    try {
+      final vehicles = await _vehicleService.getVehicles();
+      if (!mounted) return;
+      setState(() {
+        _vehicles = vehicles;
+        _isLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _errorMessage = 'Error loading vehicles: ${e.toString()}';
+      });
+    }
+  }
+
+  List<Map<String, dynamic>> get _filteredVehicles {
+    final query = _searchQuery.toLowerCase();
+    final statusTarget = _statusFilter != null ? _statusOptions[_statusFilter!] : null;
+
+    return _vehicles.where((vehicle) {
+      if (query.isNotEmpty) {
+        final searchable = '${vehicle['vehicle_number'] ?? ''} ${vehicle['vehicle_registered_on_owner_name'] ?? ''}'.toLowerCase();
+        if (!searchable.contains(query)) {
+          return false;
+        }
+      }
+
+      if (statusTarget != null && statusTarget.isNotEmpty) {
+        final currentStatus = (vehicle['vehicle_notification_status'] ?? '').toString();
+        if (currentStatus.isEmpty || currentStatus.toLowerCase() != statusTarget.toLowerCase()) {
+          return false;
+        }
+      }
+
+      if (_typeFilter != null && _typeFilter!.isNotEmpty) {
+        final category = (vehicle['vehicle_category'] ?? vehicle['vehicle_type'] ?? '').toString();
+        if (category.isEmpty || category.toLowerCase() != _typeFilter!.toLowerCase()) {
+          return false;
+        }
+      }
+
+      return true;
+    }).toList();
+  }
+
+  List<String> get _typeOptions {
+    final set = <String>{};
+    for (final vehicle in _vehicles) {
+      final value = (vehicle['vehicle_category'] ?? vehicle['vehicle_type'])?.toString().trim();
+      if (value != null && value.isNotEmpty) {
+        set.add(value);
+      }
+    }
+
+    if (set.isEmpty) {
+      return const ['Car', 'Bike', 'Truck', 'Bus'];
+    }
+
+    final list = set.toList()..sort();
+    return list;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_isLoading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    if (_errorMessage != null) {
+      return Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Icon(Icons.error_outline, size: 56, color: Colors.redAccent),
+            const SizedBox(height: 16),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              child: Text(
+                _errorMessage!,
+                textAlign: TextAlign.center,
+              ),
+            ),
+            const SizedBox(height: 16),
+            ElevatedButton.icon(
+              onPressed: _loadVehicles,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Retry'),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final filteredVehicles = _filteredVehicles;
+
+    return Stack(
+      children: [
+        RefreshIndicator(
+          onRefresh: _loadVehicles,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.only(bottom: 140),
+            children: [
+              // const SizedBox(height: 12),
+              // _buildSummary(context),
+              // const SizedBox(height: 8),
+              // Padding(
+              //   padding: const EdgeInsets.symmetric(horizontal: 16),
+              //   child: _buildFilters(context),
+              // ),
+              if (_vehicles.isEmpty)
+                _buildEmptyState(context)
+              else if (filteredVehicles.isEmpty)
+                _buildEmptyState(context, showNoMatch: true)
+              else
+                ...filteredVehicles.map(
+                  (vehicle) => _VehicleCard(
+                    vehicle: vehicle,
+                    onView: () => _showVehicleDetails(vehicle),
+                    onQr: () => _showQrCode(vehicle['vehicle_qr_code']?.toString(), vehicle['vehicle_number']?.toString() ?? 'Vehicle'),
+                    onDelete: vehicle['_id'] != null
+                        ? () => _confirmDelete(vehicle['_id'].toString(), vehicle['vehicle_number']?.toString() ?? '')
+                        : null,
+                  ),
+                ),
+            ],
+          ),
+        ),
+        Positioned(
+          bottom: 24,
+          right: 16,
+          child: FloatingActionButton.extended(
+            onPressed: _openAddVehicleSheet,
+            icon: const Icon(Icons.add),
+            label: const Text('Add Vehicle'),
+          ),
+        ),
+        if (_isDeleting)
+          const Positioned.fill(
+            child: ColoredBox(
+              color: Color(0x55000000),
+              child: Center(child: CircularProgressIndicator()),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildSummary(BuildContext context) {
+    final total = _vehicles.length;
+    final pending = _vehicles.where((v) => (v['vehicle_notification_status'] ?? '').toString().toLowerCase() == 'awaiting approval').length;
+    final approved = _vehicles.where((v) => (v['vehicle_notification_status'] ?? '').toString().toLowerCase() == 'approved').length;
+
+    return HomeCard(
+      title: 'Vehicle Summary',
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceAround,
+        children: [
+          _StatItem(
+            label: 'Total',
+            value: '$total',
+            icon: Icons.directions_car,
+            color: Theme.of(context).colorScheme.primary,
+          ),
+          _StatItem(
+            label: 'Pending',
+            value: '$pending',
+            icon: Icons.hourglass_top,
+            color: Colors.orange,
+          ),
+          _StatItem(
+            label: 'Approved',
+            value: '$approved',
+            icon: Icons.verified,
+            color: Colors.green,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFilters(BuildContext context) {
+    return Column(
+      children: [
+        TextField(
+          controller: _searchController,
+          textInputAction: TextInputAction.search,
+          decoration: InputDecoration(
+            labelText: 'Search by number or owner',
+            prefixIcon: const Icon(Icons.search),
+            suffixIcon: _searchQuery.isNotEmpty
+                ? IconButton(
+                    icon: const Icon(Icons.clear),
+                    onPressed: () {
+                      _searchController.clear();
+                      setState(() => _searchQuery = '');
+                    },
+                  )
+                : null,
+          ),
+          onChanged: (value) => setState(() => _searchQuery = value.trim()),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: DropdownButtonFormField<String>(
+                value: _statusFilter ?? '',
+                decoration: const InputDecoration(
+                  labelText: 'Approval Status',
+                  prefixIcon: Icon(Icons.verified_user_outlined),
+                ),
+                items: [
+                  const DropdownMenuItem(value: '', child: Text('All Statuses')),
+                  ..._statusOptions.entries.map(
+                    (entry) => DropdownMenuItem(
+                      value: entry.key,
+                      child: Text(entry.value),
+                    ),
+                  ),
+                ],
+                onChanged: (value) {
+                  setState(() => _statusFilter = value == null || value.isEmpty ? null : value);
+                },
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: DropdownButtonFormField<String>(
+                value: _typeFilter ?? '',
+                decoration: const InputDecoration(
+                  labelText: 'Vehicle Type',
+                  prefixIcon: Icon(Icons.category_outlined),
+                ),
+                items: [
+                  const DropdownMenuItem(value: '', child: Text('All Types')),
+                  ..._typeOptions.map(
+                    (type) => DropdownMenuItem(
+                      value: type,
+                      child: Text(type),
+                    ),
+                  ),
+                ],
+                onChanged: (value) {
+                  setState(() => _typeFilter = value == null || value.isEmpty ? null : value);
+                },
+              ),
+            ),
+          ],
+        ),
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton.icon(
+            onPressed: () {
+              _searchController.clear();
+              setState(() {
+                _searchQuery = '';
+                _statusFilter = null;
+                _typeFilter = null;
+              });
+            },
+            icon: const Icon(Icons.filter_alt_off),
+            label: const Text('Reset filters'),
+          ),
+        )
+      ],
+    );
+  }
+
+  Widget _buildEmptyState(BuildContext context, {bool showNoMatch = false}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 48),
+      child: Column(
+        children: [
+          Icon(
+            showNoMatch ? Icons.search_off : Icons.directions_car_outlined,
+            size: 64,
+            color: Colors.grey,
+          ),
+          const SizedBox(height: 16),
+          Text(
+            showNoMatch ? 'No vehicles match your filters' : 'No vehicles registered yet',
+            style: Theme.of(context).textTheme.titleMedium,
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 8),
+          Text(
+            showNoMatch
+                ? 'Try adjusting your search keywords or filters.'
+                : 'Add your first vehicle to get started.',
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: Colors.grey),
+          ),
+          const SizedBox(height: 20),
+          FilledButton.icon(
+            onPressed: _openAddVehicleSheet,
+            icon: const Icon(Icons.add),
+            label: const Text('Add Vehicle'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openAddVehicleSheet() async {
+    final added = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => AddVehicleSheet(vehicleService: _vehicleService),
+    );
+
+    if (added == true) {
+      await _loadVehicles();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Vehicle submitted for approval')),
+      );
+    }
+  }
+
+  Future<void> _confirmDelete(String id, String vehicleNumber) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Remove vehicle'),
+        content: Text('Remove $vehicleNumber from your list? You can always register it again later.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: TextButton.styleFrom(foregroundColor: Colors.red),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+
+    try {
+      setState(() => _isDeleting = true);
+      await _vehicleService.deleteVehicle(id);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Vehicle $vehicleNumber removed')),
+      );
+      await _loadVehicles();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to remove vehicle: $e')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isDeleting = false);
+      }
+    }
+  }
+
+  void _showVehicleDetails(Map<String, dynamic> vehicle) {
+    final vehicleNumber = vehicle['vehicle_number'] ?? vehicle['vehicle_registration_number'] ?? 'Vehicle';
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => DraggableScrollableSheet(
+        initialChildSize: 0.8,
+        minChildSize: 0.5,
+        maxChildSize: 0.95,
+        expand: false,
+        builder: (_, controller) => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          child: ListView(
+            controller: controller,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Vehicle Details',
+                      style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close),
+                    onPressed: () => Navigator.of(ctx).pop(),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                children: [
+                  Chip(
+                    label: Text((vehicle['vehicle_notification_status'] ?? 'Awaiting Approval').toString()),
+                    backgroundColor: _statusColor(vehicle['vehicle_notification_status']?.toString() ?? ''),
+                  ),
+                  if (vehicle['vehicle_blacklist_status'] != null)
+                    Chip(
+                      label: Text(vehicle['vehicle_blacklist_status'].toString()),
+                      backgroundColor: _statusColor(vehicle['vehicle_blacklist_status'].toString()),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              _DetailRow('Vehicle Number', vehicle['vehicle_number'] ?? vehicle['vehicle_registration_number'] ?? 'N/A'),
+              _DetailRow('Vehicle Type', vehicle['vehicle_category'] ?? vehicle['vehicle_type'] ?? 'N/A'),
+              _DetailRow('Owner Name', vehicle['vehicle_registered_on_owner_name'] ?? '—'),
+              _DetailRow('Aadhaar Number', vehicle['aadhaar_number'] ?? '—'),
+              _DetailRow('Driver Name', vehicle['vehicle_driver_name'] ?? '—'),
+              _DetailRow('DL Number', vehicle['vehicle_driver_DL_number'] ?? '—'),
+              _DetailRow('DL Valid Upto', _formatDate(vehicle['vehicle_driver_DL_valid_upto'])),
+              _DetailRow('RC Number', vehicle['vehicle_rc_no'] ?? '—'),
+              _DetailRow('RC Valid Upto', _formatDate(vehicle['vehicle_rc_valid_upto'])),
+              _DetailRow('Insurance Company', vehicle['vehicle_insurance_company'] ?? '—'),
+              _DetailRow('Insurance Policy', vehicle['vehicle_insurance_policy_no'] ?? '—'),
+              _DetailRow('Insurance Valid Upto', _formatDate(vehicle['vehicle_insurance_valid_upto'])),
+              _DetailRow('Created On', _formatDate(vehicle['createdAt'])),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => _showQrCode(vehicle['vehicle_qr_code']?.toString(), vehicleNumber),
+                      icon: const Icon(Icons.qr_code_2_outlined),
+                      label: const Text('View QR'),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => _downloadQrCode(vehicle['vehicle_qr_code']?.toString(), vehicleNumber),
+                      icon: const Icon(Icons.download_outlined),
+                      label: const Text('Download QR'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('Close'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showQrCode(String? base64Data, String vehicleNumber) async {
+    if (base64Data == null || base64Data.isEmpty) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('QR code not available yet')),
+      );
+      return;
+    }
+
+    try {
+      final raw = base64Data.contains(',') ? base64Data.split(',').last : base64Data;
+      final bytes = base64Decode(raw);
+      if (!mounted) return;
+
+      await showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('QR • $vehicleNumber'),
+          content: SizedBox(
+            width: 220,
+            height: 220,
+            child: Image.memory(bytes, fit: BoxFit.contain),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Unable to render QR code: $e')),
+      );
+    }
+  }
+
+  Future<void> _downloadQrCode(String? base64Data, String vehicleNumber) async {
+    if (base64Data == null || base64Data.isEmpty) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('QR code not available yet')),
+      );
+      return;
+    }
+
+    try {
+      var hasAccess = await Gal.hasAccess(toAlbum: true);
+      if (!hasAccess) {
+        hasAccess = await Gal.requestAccess(toAlbum: true);
+      }
+      if (!hasAccess) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Storage permission denied')),
+        );
+        return;
+      }
+
+      final raw = base64Data.contains(',') ? base64Data.split(',').last : base64Data;
+      final bytes = base64Decode(raw);
+      final safeName = vehicleNumber.replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_').replaceAll(RegExp('_+'), '_');
+      final fileName = 'qr_${safeName.isEmpty ? 'vehicle' : safeName}_${DateTime.now().millisecondsSinceEpoch}';
+      await Gal.putImageBytes(bytes, name: fileName, album: 'CLMS Vehicles');
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('QR saved to gallery')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to download QR: $e')),
+      );
+    }
+  }
+
+}
+
+class _VehicleCard extends StatelessWidget {
+  final Map<String, dynamic> vehicle;
+  final VoidCallback onView;
+  final VoidCallback onQr;
+  final VoidCallback? onDelete;
+
+  const _VehicleCard({
+    required this.vehicle,
+    required this.onView,
+    required this.onQr,
+    this.onDelete,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final vehicleNumber = vehicle['vehicle_number'] ?? vehicle['vehicle_registration_number'] ?? 'N/A';
+    final owner = vehicle['vehicle_registered_on_owner_name'] ?? '—';
+    final driver = vehicle['vehicle_driver_name'] ?? '—';
+    final status = (vehicle['vehicle_notification_status'] ?? 'Awaiting Approval').toString();
+    final blacklistStatus = vehicle['vehicle_blacklist_status']?.toString();
+    final vehicleType = vehicle['vehicle_category'] ?? vehicle['vehicle_type'] ?? 'N/A';
+    final aadhaar = vehicle['aadhaar_number'] ?? '—';
+    final rcExpiry = _formatDate(vehicle['vehicle_rc_valid_upto']);
+
+    return HomeCard(
+      title: vehicleNumber,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            vehicleType,
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              Chip(
+                label: Text(status),
+                backgroundColor: _statusColor(status),
+              ),
+              if (blacklistStatus != null && blacklistStatus.isNotEmpty)
+                Chip(
+                  label: Text(blacklistStatus),
+                  backgroundColor: _statusColor(blacklistStatus),
+                ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          _InfoRow(
+            label: 'Owner',
+            value: owner,
+            icon: Icons.person_outline,
+          ),
+          _InfoRow(
+            label: 'Driver',
+            value: driver,
+            icon: Icons.badge_outlined,
+          ),
+          _InfoRow(
+            label: 'Aadhaar',
+            value: aadhaar,
+            icon: Icons.credit_card,
+          ),
+          _InfoRow(
+            label: 'RC Valid Upto',
+            value: rcExpiry,
+            icon: Icons.calendar_month,
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(
+                child: SizedBox(
+                  height: 48,
+                  child: OutlinedButton.icon(
+                    onPressed: onView,
+                    icon: const Icon(Icons.info_outline),
+                    label: const Text(
+                      'Details',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: SizedBox(
+                  height: 48,
+                  child: OutlinedButton.icon(
+                    onPressed: onQr,
+                    icon: const Icon(Icons.qr_code),
+                    label: const Text(
+                      'QR Code',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+              ),
+              if (onDelete != null) ...[
+                const SizedBox(width: 8),
+                IconButton(
+                  tooltip: 'Remove',
+                  onPressed: onDelete,
+                  icon: const Icon(Icons.delete_forever, color: Colors.red),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class AddVehicleSheet extends StatefulWidget {
+  final VehicleService vehicleService;
+  const AddVehicleSheet({super.key, required this.vehicleService});
+
+  @override
+  State<AddVehicleSheet> createState() => _AddVehicleSheetState();
+}
+
+class _AddVehicleSheetState extends State<AddVehicleSheet> {
+  final _formKey = GlobalKey<FormState>();
+  final TextEditingController _aadhaarController = TextEditingController();
+  final TextEditingController _vehicleNumberController = TextEditingController();
+  final TextEditingController _vehicleCategoryController = TextEditingController();
+  final TextEditingController _rcNumberController = TextEditingController();
+  final TextEditingController _rcExpiryController = TextEditingController();
+  final TextEditingController _insuranceCompanyController = TextEditingController();
+  final TextEditingController _insurancePolicyController = TextEditingController();
+  final TextEditingController _insuranceValidController = TextEditingController();
+  final TextEditingController _ownerNameController = TextEditingController();
+  final TextEditingController _driverNameController = TextEditingController();
+  final TextEditingController _driverDlController = TextEditingController();
+  final TextEditingController _dlExpiryController = TextEditingController();
+
+  DateTime? _rcExpiryDate;
+  DateTime? _insuranceExpiryDate;
+  DateTime? _dlExpiryDate;
+  File? _rcFile;
+  File? _dlFile;
+  File? _additionalFile;
+  bool _isSubmitting = false;
+  bool _isFetchingRc = false;
+  bool _driverSameAsOwner = false;
+
+  @override
+  void dispose() {
+    _aadhaarController.dispose();
+    _vehicleNumberController.dispose();
+    _vehicleCategoryController.dispose();
+    _rcNumberController.dispose();
+    _rcExpiryController.dispose();
+    _insuranceCompanyController.dispose();
+    _insurancePolicyController.dispose();
+    _insuranceValidController.dispose();
+    _ownerNameController.dispose();
+    _driverNameController.dispose();
+    _driverDlController.dispose();
+    _dlExpiryController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _fetchRcDetails() async {
+    final vehicleNumber = _vehicleNumberController.text.trim().toUpperCase();
+    if (vehicleNumber.isEmpty) {
+      _showSnack('Enter vehicle number before fetching RC details');
+      return;
+    }
+
+    setState(() => _isFetchingRc = true);
+    try {
+      final data = await widget.vehicleService.fetchRcDetails({'vehicleNumber': vehicleNumber});
+      if (!mounted) return;
+      if (data['success'] == true) {
+        setState(() {
+          _vehicleNumberController.text = vehicleNumber;
+          _vehicleCategoryController.text = (data['vehicleType'] ?? '').toString();
+          _rcNumberController.text = (data['rcNumber'] ?? '').toString();
+          final rcExpiryRaw = data['rcExpiryDate']?.toString();
+          final insuranceUptoRaw = data['insuranceUpto']?.toString();
+          final ownerName = data['ownerName']?.toString();
+
+          if (ownerName != null && ownerName.isNotEmpty) {
+            _ownerNameController.text = ownerName;
+            if (_driverSameAsOwner) {
+              _driverNameController.text = ownerName;
+            }
+          }
+
+          if (rcExpiryRaw != null && rcExpiryRaw.isNotEmpty) {
+            final parsed = DateTime.tryParse(rcExpiryRaw);
+            if (parsed != null) {
+              _rcExpiryDate = parsed;
+              _rcExpiryController.text = _vehicleDateFormat.format(parsed);
+            }
+          }
+
+          if (insuranceUptoRaw != null && insuranceUptoRaw.isNotEmpty) {
+            final parsed = DateTime.tryParse(insuranceUptoRaw);
+            if (parsed != null) {
+              _insuranceExpiryDate = parsed;
+              _insuranceValidController.text = _vehicleDateFormat.format(parsed);
+            }
+          }
+
+          _insuranceCompanyController.text = (data['insuranceCompany'] ?? '').toString();
+          _insurancePolicyController.text = (data['insurancePolicyNumber'] ?? '').toString();
+        });
+      } else {
+        _showSnack(data['message']?.toString() ?? 'Vehicle details not found. Please verify the number.');
+      }
+    } catch (e) {
+      _showSnack('Failed to fetch RC details: $e');
+    } finally {
+      if (mounted) {
+        setState(() => _isFetchingRc = false);
+      }
+    }
+  }
+
+  Future<void> _submit() async {
+    if (!_formKey.currentState!.validate()) return;
+
+    if (_dlExpiryDate != null && _dlExpiryDate!.isBefore(DateTime.now())) {
+      _showSnack('Driver license has expired.');
+      return;
+    }
+
+    setState(() => _isSubmitting = true);
+
+    final payload = <String, dynamic>{
+      'aadhaar_number': _aadhaarController.text.trim(),
+      'vehicle_number': _vehicleNumberController.text.trim().toUpperCase(),
+      'vehicle_category': _vehicleCategoryController.text.trim(),
+      'vehicle_rc_no': _rcNumberController.text.trim(),
+      'vehicle_rc_valid_upto': _rcExpiryDate?.toIso8601String(),
+      'vehicle_insurance_company': _insuranceCompanyController.text.trim(),
+      'vehicle_insurance_policy_no': _insurancePolicyController.text.trim(),
+      'vehicle_insurance_valid_upto': _insuranceExpiryDate?.toIso8601String(),
+      'vehicle_registered_on_owner_name': _ownerNameController.text.trim(),
+      'vehicle_driver_name': _driverNameController.text.trim(),
+      'vehicle_driver_DL_number': _driverDlController.text.trim(),
+      'vehicle_driver_DL_valid_upto': _dlExpiryDate?.toIso8601String(),
+    };
+
+    payload.removeWhere((key, value) => value == null || (value is String && value.isEmpty));
+
+    try {
+      await widget.vehicleService.createVehicle(
+        vehicleData: payload,
+        rcFile: _rcFile,
+        dlFile: _dlFile,
+        additionalDlFile: _additionalFile,
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } catch (e) {
+      if (!mounted) return;
+      _showSnack('Failed to submit vehicle: $e');
+    } finally {
+      if (mounted) {
+        setState(() => _isSubmitting = false);
+      }
+    }
+  }
+
+  Future<void> _pickDate({
+    required TextEditingController controller,
+    required ValueChanged<DateTime> onSelected,
+    DateTime? initialDate,
+  }) async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initialDate ?? now,
+      firstDate: DateTime(now.year - 5),
+      lastDate: DateTime(now.year + 20),
+    );
+    if (picked != null) {
+      setState(() {
+        onSelected(picked);
+        controller.text = _vehicleDateFormat.format(picked);
+      });
+    }
+  }
+
+  Future<void> _pickFile(_VehicleAttachment type) async {
+    final result = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const ['pdf', 'jpg', 'jpeg', 'png'],
+    );
+    if (result == null || result.files.isEmpty) return;
+    final path = result.files.single.path;
+    if (path == null) {
+      _showSnack('Unable to read the selected file');
+      return;
+    }
+
+    setState(() {
+      final file = File(path);
+      if (type == _VehicleAttachment.rc) {
+        _rcFile = file;
+      } else if (type == _VehicleAttachment.dl) {
+        _dlFile = file;
+      } else {
+        _additionalFile = file;
+      }
+    });
+  }
+
+  void _syncDriverName() {
+    if (_driverSameAsOwner) {
+      _driverNameController.text = _ownerNameController.text;
+    }
+  }
+
+  void _showSnack(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  String _fileLabel(File? file) {
+    if (file == null) return 'No file selected';
+    return file.path.split(RegExp(r'[\\/]')).last;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: bottomInset),
+      child: SingleChildScrollView(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+          child: Form(
+            key: _formKey,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Register Vehicle',
+                        style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close),
+                      onPressed: () => Navigator.of(context).maybePop(),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'We will submit the vehicle for approval. Please ensure documents are valid and readable.',
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: Colors.grey),
+                ),
+                const SizedBox(height: 24),
+                Text(
+                  'Vehicle Information',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _aadhaarController,
+                  keyboardType: TextInputType.number,
+                  maxLength: 12,
+                  decoration: const InputDecoration(
+                    labelText: 'Aadhaar Number',
+                    hintText: '12-digit Aadhaar number',
+                  ),
+                  validator: (value) {
+                    final trimmed = value?.trim() ?? '';
+                    if (trimmed.length != 12 || int.tryParse(trimmed) == null) {
+                      return 'Enter a valid 12-digit Aadhaar number';
+                    }
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextFormField(
+                        controller: _vehicleNumberController,
+                        textCapitalization: TextCapitalization.characters,
+                        decoration: const InputDecoration(
+                          labelText: 'Vehicle Number',
+                          hintText: 'e.g. MH12AB1234',
+                        ),
+                        validator: (value) {
+                          final trimmed = value?.trim() ?? '';
+                          if (trimmed.isEmpty) {
+                            return 'Vehicle number is required';
+                          }
+                          if (trimmed.length < 6) {
+                            return 'Enter a valid vehicle number';
+                          }
+                          return null;
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    SizedBox(
+                      height: 48,
+                      child: FilledButton.tonalIcon(
+                        onPressed: _isFetchingRc ? null : _fetchRcDetails,
+                        icon: _isFetchingRc ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.search),
+                        label: const Text('Fetch RC'),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _vehicleCategoryController,
+                  decoration: const InputDecoration(
+                    labelText: 'Vehicle Category',
+                    hintText: 'Car / Bike / Truck',
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _rcNumberController,
+                  decoration: const InputDecoration(
+                    labelText: 'RC Number',
+                  ),
+                  validator: (value) {
+                    if ((value ?? '').trim().isEmpty) {
+                      return 'RC number is required';
+                    }
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _rcExpiryController,
+                  readOnly: true,
+                  decoration: const InputDecoration(
+                    labelText: 'RC Valid Upto',
+                    suffixIcon: Icon(Icons.calendar_month),
+                  ),
+                  validator: (value) {
+                    if ((value ?? '').isEmpty) {
+                      return 'Select RC expiry date';
+                    }
+                    return null;
+                  },
+                  onTap: () => _pickDate(
+                    controller: _rcExpiryController,
+                    onSelected: (date) => _rcExpiryDate = date,
+                    initialDate: _rcExpiryDate,
+                  ),
+                ),
+                const SizedBox(height: 24),
+                Text(
+                  'Insurance',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _insuranceCompanyController,
+                  decoration: const InputDecoration(
+                    labelText: 'Insurance Company',
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _insurancePolicyController,
+                  decoration: const InputDecoration(
+                    labelText: 'Insurance Policy Number',
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _insuranceValidController,
+                  readOnly: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Insurance Valid Upto',
+                    suffixIcon: Icon(Icons.calendar_month),
+                  ),
+                  onTap: () => _pickDate(
+                    controller: _insuranceValidController,
+                    onSelected: (date) => _insuranceExpiryDate = date,
+                    initialDate: _insuranceExpiryDate,
+                  ),
+                ),
+                const SizedBox(height: 24),
+                Text(
+                  'Driver Information',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _ownerNameController,
+                  decoration: const InputDecoration(
+                    labelText: 'Owner Name',
+                  ),
+                  validator: (value) {
+                    if ((value ?? '').trim().isEmpty) {
+                      return 'Owner name is required';
+                    }
+                    return null;
+                  },
+                  onChanged: (_) => _syncDriverName(),
+                ),
+                SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  value: _driverSameAsOwner,
+                  title: const Text('Driver is same as owner'),
+                  onChanged: (value) {
+                    setState(() {
+                      _driverSameAsOwner = value;
+                      _syncDriverName();
+                    });
+                  },
+                ),
+                TextFormField(
+                  controller: _driverNameController,
+                  decoration: const InputDecoration(
+                    labelText: 'Driver Name',
+                  ),
+                  validator: (value) {
+                    if ((value ?? '').trim().isEmpty) {
+                      return 'Driver name is required';
+                    }
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _driverDlController,
+                  decoration: const InputDecoration(
+                    labelText: 'Driver License Number',
+                  ),
+                  validator: (value) {
+                    if ((value ?? '').trim().isEmpty) {
+                      return 'DL number is required';
+                    }
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _dlExpiryController,
+                  readOnly: true,
+                  decoration: const InputDecoration(
+                    labelText: 'DL Valid Upto',
+                    suffixIcon: Icon(Icons.calendar_month),
+                  ),
+                  validator: (value) {
+                    if ((value ?? '').isEmpty) {
+                      return 'Select DL expiry date';
+                    }
+                    return null;
+                  },
+                  onTap: () => _pickDate(
+                    controller: _dlExpiryController,
+                    onSelected: (date) => _dlExpiryDate = date,
+                    initialDate: _dlExpiryDate,
+                  ),
+                ),
+                const SizedBox(height: 24),
+                Text(
+                  'Documents',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 12),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('RC Book'),
+                  subtitle: Text(_fileLabel(_rcFile)),
+                  trailing: OutlinedButton.icon(
+                    onPressed: () => _pickFile(_VehicleAttachment.rc),
+                    icon: const Icon(Icons.upload_file),
+                    label: const Text('Upload'),
+                  ),
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Driver DL Photo'),
+                  subtitle: Text(_fileLabel(_dlFile)),
+                  trailing: OutlinedButton.icon(
+                    onPressed: () => _pickFile(_VehicleAttachment.dl),
+                    icon: const Icon(Icons.upload),
+                    label: const Text('Upload'),
+                  ),
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Additional Supporting Docs'),
+                  subtitle: Text(_fileLabel(_additionalFile)),
+                  trailing: OutlinedButton.icon(
+                    onPressed: () => _pickFile(_VehicleAttachment.additional),
+                    icon: const Icon(Icons.note_add_outlined),
+                    label: const Text('Upload'),
+                  ),
+                ),
+                Text(
+                  'Accepted formats: PDF, JPG, PNG. Max size 5 MB per file.',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Colors.grey),
+                ),
+                const SizedBox(height: 24),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: _isSubmitting ? null : _submit,
+                    icon: _isSubmitting
+                        ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                        : const Icon(Icons.save),
+                    label: Text(_isSubmitting ? 'Submitting...' : 'Submit for approval'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+enum _VehicleAttachment { rc, dl, additional }
+
+class _StatItem extends StatelessWidget {
+  final String label;
+  final String value;
+  final IconData icon;
+  final Color color;
+
+  const _StatItem({
+    required this.label,
+    required this.value,
+    required this.icon,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Icon(icon, color: color, size: 32),
+        const SizedBox(height: 8),
+        Text(
+          value,
+          style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                color: color,
+                fontWeight: FontWeight.bold,
+              ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          label,
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ],
+    );
+  }
+}
+
+class _InfoRow extends StatelessWidget {
+  final String label;
+  final String value;
+  final IconData icon;
+
+  const _InfoRow({
+    required this.label,
+    required this.value,
+    required this.icon,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          Icon(icon, size: 16, color: Theme.of(context).colorScheme.onSurfaceVariant),
+          const SizedBox(width: 8),
+          Text('$label: ', style: Theme.of(context).textTheme.bodySmall),
+          Expanded(
+            child: Text(
+              value,
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DetailRow extends StatelessWidget {
+  final String label;
+  final String value;
+
+  const _DetailRow(this.label, this.value);
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 140,
+            child: Text(
+              label,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+String _formatDate(dynamic value) {
+  if (value == null) return '—';
+  if (value is DateTime) {
+    return _vehicleDateFormat.format(value);
+  }
+  final parsed = DateTime.tryParse(value.toString());
+  if (parsed == null) return value.toString();
+  return _vehicleDateFormat.format(parsed);
+}
+
+Color _statusColor(String status) {
+  final normalized = status.toLowerCase();
+  if (normalized.contains('approve')) {
+    return Colors.green.withOpacity(0.2);
+  }
+  if (normalized.contains('reject') || normalized.contains('inactive')) {
+    return Colors.red.withOpacity(0.2);
+  }
+  if (normalized.contains('await') || normalized.contains('pending')) {
+    return Colors.orange.withOpacity(0.2);
+  }
+  return Colors.blueGrey.withOpacity(0.2);
+}

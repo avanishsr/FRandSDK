@@ -1,0 +1,625 @@
+import 'package:flutter/material.dart';
+import '../services/employee_service.dart';
+import '../services/attendance_service.dart';
+import '../services/notifications_service.dart';
+import '../services/aadhaar_service.dart';
+
+class HomeCard extends StatelessWidget {
+  final String title;
+  final Widget child;
+  const HomeCard({super.key, required this.title, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      elevation: 2,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              title,
+              style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
+            ),
+            const SizedBox(height: 16),
+            child,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class HomeTab extends StatefulWidget {
+  const HomeTab({super.key});
+
+  @override
+  State<HomeTab> createState() => _HomeTabState();
+}
+
+class _HomeTabState extends State<HomeTab> {
+  final EmployeeService _employeeService = EmployeeService();
+  final AttendanceService _attendanceService = AttendanceService();
+  final NotificationsService _notificationsService = NotificationsService();
+  final AadhaarService _aadhaarService = AadhaarService();
+
+  Map<String, dynamic>? _employeeData;
+  Map<String, dynamic>? _todayAttendance;
+  Map<String, dynamic>? _monthSummary;
+  int _unreadNotifications = 0;
+  bool _isLoading = true;
+  String? _departmentName;
+
+  @override
+  void initState() {
+    super.initState();
+    _fetchDashboardData();
+  }
+
+  Future<void> _fetchDashboardData() async {
+    try {
+      setState(() => _isLoading = true);
+
+      // Fetch last updated employee
+      final employeeList = await _employeeService.getEmployeeList();
+      if (employeeList.isNotEmpty) {
+        // Sort by updated_at to get the most recently updated employee
+        employeeList.sort((a, b) {
+          final aUpdated = a['updated_at'];
+          final bUpdated = b['updated_at'];
+          if (aUpdated == null && bUpdated == null) return 0;
+          if (aUpdated == null) return 1;
+          if (bUpdated == null) return -1;
+          try {
+            final aDate = DateTime.parse(aUpdated.toString());
+            final bDate = DateTime.parse(bUpdated.toString());
+            return bDate.compareTo(aDate); // Descending order (newest first)
+          } catch (e) {
+            return 0;
+          }
+        });
+        final lastUpdatedEmployee = employeeList.first;
+        final employeeId = lastUpdatedEmployee['_id'] ?? lastUpdatedEmployee['employee_id'];
+        
+        if (employeeId != null) {
+          final employeeDetails = await _employeeService.getEmployeeDetails(employeeId.toString());
+          
+          // Get department name
+          String? deptName;
+          if (employeeDetails['department_id'] != null) {
+            deptName = await _employeeService.getDepartmentName(employeeDetails['department_id'].toString());
+          }
+
+          setState(() {
+            _employeeData = employeeDetails;
+            _departmentName = deptName;
+          });
+        }
+      }
+
+      // Fetch today's attendance for current employee
+      try {
+        final employeeId = _employeeData?['employee_id'] ?? _employeeData?['_id']?.toString();
+        final todayAttendance = await _attendanceService.getTodayAttendance(
+          employeeId: employeeId?.toString(),
+        );
+        setState(() => _todayAttendance = todayAttendance);
+      } catch (e) {
+        // If endpoint doesn't exist yet, set to null
+        setState(() => _todayAttendance = null);
+      }
+
+      // Fetch month summary for current employee
+      try {
+        final employeeId = _employeeData?['employee_id'] ?? _employeeData?['_id']?.toString();
+        final monthSummary = await _attendanceService.getMonthSummary(
+          null,
+          employeeId?.toString(),
+        );
+        setState(() => _monthSummary = monthSummary);
+      } catch (e) {
+        // If endpoint doesn't exist yet, set to null
+        setState(() => _monthSummary = null);
+      }
+
+      // Fetch notifications count
+      try {
+        final notificationsCount = await _notificationsService.getNotificationsCount();
+        setState(() => _unreadNotifications = notificationsCount['unread_count'] ?? 0);
+      } catch (e) {
+        // If endpoint doesn't exist yet, set to 0
+        setState(() => _unreadNotifications = 0);
+      }
+
+      setState(() => _isLoading = false);
+    } catch (e) {
+      setState(() {
+        _isLoading = false;
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error loading data: ${e.toString()}')),
+        );
+      }
+    }
+  }
+
+  Future<void> _markAttendance() async {
+    try {
+      // Show loading dialog
+      if (mounted) {
+        showDialog(
+          context: context,
+          barrierDismissible: false,
+          builder: (context) => const Center(child: CircularProgressIndicator()),
+        );
+      }
+
+      // Get employee data for attendance marking
+      final employeeName = _employeeData?['employee_name'] ?? 'Unknown';
+      // Use employee_id as attendee_id (backend expects this)
+      final employeeId = _employeeData?['employee_id']?.toString() ?? 
+                        _employeeData?['_id']?.toString() ?? '';
+      var employeeFrsId = _employeeData?['employee_frs_id']?.toString() ?? '';
+
+      // Validate required fields
+      if (employeeName.isEmpty || employeeName == 'Unknown') {
+        throw Exception('Employee name is required');
+      }
+      if (employeeId.isEmpty) {
+        throw Exception('Employee ID is required');
+      }
+      
+      // IMPORTANT: The reports endpoint joins on subject_frs_id -> employee_frs_id
+      // If employee_frs_id is missing, the attendance won't show in reports
+      // For now, use employee_id as subject_frs_id if FRS ID is missing
+      // This ensures the attendance can be matched in reports
+      // Note: This assumes employee_id can be used as FRS ID, or the employee should have a proper FRS ID
+      final subjectFrsId = employeeFrsId.isNotEmpty ? employeeFrsId : employeeId;
+
+      // Create timestamp
+      final now = DateTime.now();
+      final timestamp = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')} ${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}:${now.second.toString().padLeft(2, '0')}';
+
+      // Determine entry type based on current attendance
+      final hasAttendance = _todayAttendance?['has_attendance'] ?? false;
+      final checkInTime = _todayAttendance?['check_in_time'];
+      final checkOutTime = _todayAttendance?['check_out_time'];
+      
+      // If already checked in and not checked out, then check out
+      // Otherwise, check in
+      final entryType = (hasAttendance && checkInTime != null && checkOutTime == null) ? 'out' : 'in';
+
+      // Mark manual attendance without selfie (for desktop compatibility)
+      await _aadhaarService.markManualAttendance(
+        subjectName: employeeName,
+        subjectFrsId: subjectFrsId,
+        attendeeType: 'employee',
+        attendeeId: employeeId.toString(),
+        selfieClickedTimestamp: timestamp,
+        status: 'manual',
+        entryType: entryType,
+      );
+
+      // Close loading dialog
+      if (mounted) {
+        Navigator.of(context).pop();
+      }
+
+      // Refresh data to show updated attendance
+      await _fetchDashboardData();
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('${entryType == 'in' ? 'Check-in' : 'Check-out'} marked successfully!'),
+            backgroundColor: Colors.green,
+            duration: const Duration(seconds: 2),
+          ),
+        );
+      }
+    } catch (e) {
+      // Close loading dialog if open
+      if (mounted) {
+        Navigator.of(context).pop();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error marking attendance: ${e.toString()}'),
+            backgroundColor: Colors.red,
+            duration: const Duration(seconds: 3),
+          ),
+        );
+      }
+    }
+  }
+
+  String _getAttendanceButtonLabel() {
+    if (_todayAttendance == null) return 'Check In';
+    final hasAttendance = _todayAttendance!['has_attendance'] ?? false;
+    final checkInTime = _todayAttendance!['check_in_time'];
+    final checkOutTime = _todayAttendance!['check_out_time'];
+    
+    if (!hasAttendance || checkInTime == null) {
+      return 'Check In';
+    } else if (checkOutTime == null) {
+      return 'Check Out';
+    } else {
+      return 'Already Completed';
+    }
+  }
+
+  IconData _getAttendanceButtonIcon() {
+    if (_todayAttendance == null) return Icons.login;
+    final hasAttendance = _todayAttendance!['has_attendance'] ?? false;
+    final checkInTime = _todayAttendance!['check_in_time'];
+    final checkOutTime = _todayAttendance!['check_out_time'];
+    
+    if (!hasAttendance || checkInTime == null) {
+      return Icons.login;
+    } else if (checkOutTime == null) {
+      return Icons.logout;
+    } else {
+      return Icons.check_circle;
+    }
+  }
+
+  String _getInitials(String name) {
+    if (name.isEmpty) return 'N/A';
+    final parts = name.split(' ');
+    if (parts.length >= 2) {
+      return (parts[0][0] + parts[1][0]).toUpperCase();
+    }
+    return name.substring(0, name.length > 2 ? 2 : name.length).toUpperCase();
+  }
+
+  String _formatTime(dynamic timeValue) {
+    if (timeValue == null) return 'N/A';
+    try {
+      final date = DateTime.parse(timeValue.toString());
+      return '${date.hour.toString().padLeft(2, '0')}:${date.minute.toString().padLeft(2, '0')}';
+    } catch (e) {
+      return timeValue.toString();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_isLoading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    final employeeName = _employeeData?['employee_name'] ?? 'User';
+    final employeeId = _employeeData?['employee_id'] ?? 'N/A';
+    final initials = _getInitials(employeeName);
+    final presentDays = _monthSummary?['present_days'] ?? 0;
+    final totalHours = _monthSummary?['total_hours'] ?? 0.0;
+
+    return RefreshIndicator(
+      onRefresh: _fetchDashboardData,
+      child: ListView(
+        children: [
+          // Enhanced Header with Gradient
+          Container(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  Theme.of(context).colorScheme.primary,
+                  Theme.of(context).colorScheme.primaryContainer,
+                ],
+              ),
+            ),
+            child: SafeArea(
+              bottom: false,
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Row(
+                  children: [
+                    CircleAvatar(
+                      radius: 30,
+                      backgroundColor: Colors.white,
+                      child: CircleAvatar(
+                        radius: 28,
+                        backgroundColor: Theme.of(context).colorScheme.surface,
+                        child: Text(
+                          initials,
+                          style: TextStyle(
+                            fontSize: 24,
+                            fontWeight: FontWeight.bold,
+                            color: Theme.of(context).colorScheme.primary,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Welcome, $employeeName',
+                            style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '$employeeId • ${_departmentName ?? "N/A"}',
+                            style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                                  color: Colors.white70,
+                                ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      icon: _unreadNotifications > 0
+                          ? Badge(
+                              label: Text(_unreadNotifications.toString()),
+                              child: const Icon(Icons.notifications, color: Colors.white),
+                            )
+                          : const Icon(Icons.notifications, color: Colors.white),
+                      onPressed: () {
+                        // Navigate to notifications
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+
+          // Mark Attendance Card
+          Builder(
+            builder: (context) {
+              final checkInTime = _todayAttendance?['check_in_time'];
+              final checkOutTime = _todayAttendance?['check_out_time'];
+              final hasAttendance = _todayAttendance?['has_attendance'] ?? false;
+              
+              return HomeCard(
+                title: "Mark Attendance",
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // Show current status with icons
+                    if (hasAttendance && checkInTime != null)
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        margin: const EdgeInsets.only(bottom: 16),
+                        decoration: BoxDecoration(
+                          color: Colors.green.withOpacity(0.1),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: Colors.green.withOpacity(0.3)),
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: Colors.green.withOpacity(0.2),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: const Icon(Icons.login, color: Colors.green, size: 20),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Checked In',
+                                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                                        ),
+                                  ),
+                                  Text(
+                                    _formatTime(checkInTime),
+                                    style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                                          color: Colors.green,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    if (hasAttendance && checkOutTime != null)
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        margin: const EdgeInsets.only(bottom: 16),
+                        decoration: BoxDecoration(
+                          color: Colors.orange.withOpacity(0.1),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: Colors.orange.withOpacity(0.3)),
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: Colors.orange.withOpacity(0.2),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: const Icon(Icons.logout, color: Colors.orange, size: 20),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Checked Out',
+                                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                                        ),
+                                  ),
+                                  Text(
+                                    _formatTime(checkOutTime),
+                                    style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                                          color: Colors.orange,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ElevatedButton.icon(
+                      onPressed: (hasAttendance && checkInTime != null && checkOutTime != null) 
+                          ? null 
+                          : _markAttendance,
+                      icon: Icon(_getAttendanceButtonIcon()),
+                      label: Text(_getAttendanceButtonLabel()),
+                      style: ElevatedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 18),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+
+          // This Month Stats
+          HomeCard(
+            title: 'This Month',
+            child: Row(
+              children: [
+                Expanded(
+                  child: _StatTile(
+                    label: 'Present Days',
+                    value: presentDays.toString(),
+                    icon: Icons.calendar_today,
+                    color: Colors.green,
+                  ),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: _StatTile(
+                    label: 'Total Hours',
+                    value: '${totalHours.toStringAsFixed(1)}h',
+                    icon: Icons.access_time,
+                    color: Colors.blue,
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          // Quick Actions
+          HomeCard(
+            title: 'Quick Actions',
+            child: Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              children: const [
+                _ActionChip(icon: Icons.calendar_today, label: 'View Calendar'),
+                _ActionChip(icon: Icons.person_outline, label: 'My Profile'),
+                _ActionChip(icon: Icons.local_parking_outlined, label: 'Vehicle Pass'),
+                _ActionChip(icon: Icons.notifications_none, label: 'Notifications'),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+        ],
+      ),
+    );
+  }
+}
+
+class _StatTile extends StatelessWidget {
+  final String label;
+  final String value;
+  final IconData icon;
+  final Color color;
+
+  const _StatTile({
+    required this.label,
+    required this.value,
+    required this.icon,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.1),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: color.withOpacity(0.3)),
+      ),
+      child: Column(
+        children: [
+          Icon(icon, color: color, size: 32),
+          const SizedBox(height: 8),
+          Text(
+            value,
+            style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                  color: color,
+                  fontWeight: FontWeight.bold,
+                ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            label,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ActionChip extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  const _ActionChip({required this.icon, required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: () {},
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surfaceVariant.withOpacity(0.3),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: Theme.of(context).colorScheme.outline.withOpacity(0.2),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 20, color: Theme.of(context).colorScheme.primary),
+            const SizedBox(width: 8),
+            Text(
+              label,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w500,
+                  ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
