@@ -101,6 +101,7 @@ class _LoginPageState extends State<LoginPage> {
 
     try {
       setState(() => _credentialLoginLoading = true);
+      await auth.setSelectedRole(_selectedRole);
       await auth.loginWithCredentials(identifier: identifier, password: password);
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
@@ -147,6 +148,7 @@ class _LoginPageState extends State<LoginPage> {
       final mobile = _otpMobileController.text.trim();
       final otp = _otpController.text.trim();
       if (mobile.isEmpty || otp.isEmpty) throw Exception('Enter mobile and OTP');
+      await auth.setSelectedRole(_selectedRole);
       await auth.verifyOtp(mobileNumber: mobile, otp: otp);
       if (!mounted) return;
       Navigator.of(context).pushReplacement(

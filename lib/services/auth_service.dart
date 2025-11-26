@@ -6,6 +6,7 @@ import '../config/api_config.dart';
 class AuthService {
   static const String _tokenKey = 'auth_token';
   static const String _userDataKey = 'auth_user_data';
+  static const String _selectedRoleKey = 'selected_role';
 
   Future<void> requestOtp(String mobileNumber) async {
     final uri = Uri.parse(ApiConfig.authLogin());
@@ -82,17 +83,34 @@ class AuthService {
     Map<String, dynamic> data;
     try {
       data = jsonDecode(response.body) as Map<String, dynamic>;
-    } catch (_) {
-      throw Exception('Invalid response from server');
+    } catch (e) {
+      throw Exception('Invalid response from server: ${response.body}');
     }
 
-    if (response.statusCode != 200 || (data['success'] != true)) {
+    if (response.statusCode != 200) {
+      // Handle different error response formats
+      String errorMessage = 'Login failed';
+      if (data['message'] != null) {
+        errorMessage = data['message'].toString();
+      } else if (data['error'] != null) {
+        errorMessage = data['error'].toString();
+      } else if (response.statusCode == 401) {
+        errorMessage = 'Invalid credentials';
+      } else if (response.statusCode == 403) {
+        errorMessage = data['message'] ?? 'Account is inactive';
+      } else if (response.statusCode == 404) {
+        errorMessage = 'User not found';
+      }
+      throw Exception(errorMessage);
+    }
+
+    if (data['success'] != true) {
       throw Exception(data['message'] ?? 'Login failed');
     }
 
     final payload = data['data'];
     if (payload is! Map<String, dynamic>) {
-      throw Exception('Malformed login response');
+      throw Exception('Malformed login response: missing data field');
     }
 
     final token = payload['token'];
@@ -100,11 +118,29 @@ class AuthService {
       throw Exception('Token missing in login response');
     }
 
+    // Ensure userName exists (may be null for visitor users)
+    // Set default values for missing fields to prevent null errors
+    if (payload['userName'] == null) {
+      payload['userName'] = payload['userType'] == 'visitor' 
+          ? payload['mobileNumber']?.toString() ?? 'Visitor'
+          : null;
+    }
+
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_tokenKey, token.toString());
     await prefs.setString(_userDataKey, jsonEncode(payload));
 
     return payload;
+  }
+
+  Future<void> setSelectedRole(String role) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_selectedRoleKey, role);
+  }
+
+  Future<String?> getSelectedRole() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(_selectedRoleKey);
   }
 
   Future<String?> getToken() async {
@@ -132,6 +168,7 @@ class AuthService {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_tokenKey);
     await prefs.remove(_userDataKey);
+    await prefs.remove(_selectedRoleKey);
   }
 }
 

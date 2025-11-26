@@ -10,8 +10,9 @@ import '../main.dart';
 class VehicleService {
   Future<List<Map<String, dynamic>>> getVehicles() async {
     try {
+      final role = await _getCurrentRole();
       final response = await http.get(
-        Uri.parse(ApiConfig.vehicleList()),
+        Uri.parse(ApiConfig.vehicleList(role)),
         headers: await AuthHeaders.jsonHeaders(),
       );
       if (response.statusCode == 200) {
@@ -239,6 +240,28 @@ class VehicleService {
         (route) => false,
       );
     }
+  }
+
+  Future<String> _getCurrentRole() async {
+    final authService = AuthService();
+    final userData = await authService.getUserData();
+
+    if (userData != null) {
+      final roles = userData['roles'];
+      if (roles is List && roles.isNotEmpty) {
+        final primaryRole = roles.first.toString();
+        if (primaryRole.isNotEmpty) return primaryRole;
+      }
+      final userType = userData['userType'];
+      if (userType is String && userType.isNotEmpty) {
+        if (userType.length == 1) {
+          return userType.toUpperCase();
+        }
+        return userType[0].toUpperCase() + userType.substring(1);
+      }
+    }
+
+    return 'Employee';
   }
 }
 

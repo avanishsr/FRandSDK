@@ -97,7 +97,7 @@ class _AttendanceTabState extends AttendanceTabState {
           // Fetch attendance list for this date
           final headers = await AuthHeaders.jsonHeaders();
           final response = await http.get(
-            Uri.parse('${ApiConfig.attendanceList(date: dateStr)}'),
+            Uri.parse(ApiConfig.mobileAttendanceList(date: dateStr)),
             headers: headers,
           );
 

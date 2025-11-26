@@ -1,6 +1,7 @@
 class ApiConfig {
   // Base URL for API endpoints
-  static const String baseUrl = 'https://caryn-nasial-valeria.ngrok-free.dev';
+  //static const String baseUrl = 'https://caryn-nasial-valeria.ngrok-free.dev';
+  static const String baseUrl = 'http://localhost:5000';
   
   // API endpoint paths
   static const String apiAuth = '/api/auth';
@@ -12,6 +13,7 @@ class ApiConfig {
   static const String apiPurchaseOrders = '/api/purchase-orders';
   static const String apiContractLabour = '/api/contract-labour';
   static const String apiAttendance = '/api/attendance';
+  static const String apiMobileAttendance = '/api/mobile/attendance';
   static const String apiDepartment = '/api/department';
   static const String apiDesignation = '/api/designation';
   static const String apiLocation = '/api/location';
@@ -30,6 +32,7 @@ class ApiConfig {
   static String get purchaseOrdersBaseUrl => '$baseUrl$apiPurchaseOrders';
   static String get contractLabourBaseUrl => '$baseUrl$apiContractLabour';
   static String get attendanceBaseUrl => '$baseUrl$apiAttendance';
+  static String get mobileAttendanceBaseUrl => '$baseUrl$apiMobileAttendance';
   static String get departmentBaseUrl => '$baseUrl$apiDepartment';
   static String get designationBaseUrl => '$baseUrl$apiDesignation';
   static String get locationBaseUrl => '$baseUrl$apiLocation';
@@ -51,7 +54,8 @@ class ApiConfig {
   static String usersDelete(String id) => '$usersBaseUrl/delete/$id';
   
   // Employee endpoints
-  static String employeeList() => '$employeeBaseUrl/list';
+  static String employeeList(String role) =>
+      '$employeeBaseUrl/list/${Uri.encodeComponent(role)}';
   static String employeeDetails(String id) => '$employeeBaseUrl/$id';
   static String employeeCreate({String? fetch}) {
     if (fetch != null) return '$employeeBaseUrl/create?fetch=$fetch';
@@ -68,16 +72,20 @@ class ApiConfig {
   
   // Visitors endpoints
   static String visitorsCreate() => '$visitorsBaseUrl/create';
-  static String visitorsList() => '$visitorsBaseUrl/list';
+  static String visitorsList({required String role, String status = 'active'}) =>
+      '$visitorsBaseUrl/list/${Uri.encodeComponent(role)}/${Uri.encodeComponent(status)}';
   static String visitorsDetails(String id) => '$visitorsBaseUrl/$id';
   static String visitorsUpdate(String id) => '$visitorsBaseUrl/update/$id';
   static String visitorsUpdateStatus() => '$visitorsBaseUrl/update-status';
+  static String visitorsCreateAppointment(String appointmentId) =>
+      '$visitorsBaseUrl/createAppointment/$appointmentId';
   static String visitorsDelete(String id) => '$visitorsBaseUrl/delete/$id';
   
   // Vehicle endpoints
   static String vehicleCreate() => '$vehicleBaseUrl/create';
   static String vehicleFetchRc() => '$vehicleBaseUrl/fetch-rc';
-  static String vehicleList() => '$vehicleBaseUrl/list';
+  static String vehicleList(String role) =>
+      '$vehicleBaseUrl/list/${Uri.encodeComponent(role)}';
   static String vehicleDetails(String id) => '$vehicleBaseUrl/$id';
   static String vehicleUpdate(String id) => '$vehicleBaseUrl/update/$id';
   static String vehicleDelete(String id) => '$vehicleBaseUrl/delete/$id';
@@ -128,6 +136,15 @@ class ApiConfig {
   static String attendanceVisitorsByDepartment() => '$attendanceBaseUrl/visitors';
   static String attendanceVisitorReport() => '$attendanceBaseUrl/visitor/report';
   static String attendanceContractLabourList() => '$attendanceBaseUrl/list/contractlabour';
+  // Mobile attendance endpoints
+  static String mobileAttendanceList({String? date, String? startDate, String? endDate}) {
+    final params = <String>[];
+    if (date != null) params.add('date=$date');
+    if (startDate != null) params.add('startDate=$startDate');
+    if (endDate != null) params.add('endDate=$endDate');
+    final query = params.isNotEmpty ? '?${params.join('&')}' : '';
+    return '$mobileAttendanceBaseUrl/list$query';
+  }
   static String attendanceContractLabourDepartments() => '$attendanceBaseUrl/contractlabour/departments';
   static String attendanceContractLabourContractors() => '$attendanceBaseUrl/contractlabour/contractors';
   static String attendanceContractLabourReport() => '$attendanceBaseUrl/list/contractlabour/report';

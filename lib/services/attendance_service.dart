@@ -14,7 +14,7 @@ class AttendanceService {
       final today = DateTime.now();
       final date = '${today.year.toString().padLeft(4, '0')}-${today.month.toString().padLeft(2, '0')}-${today.day.toString().padLeft(2, '0')}';
       final response = await http.get(
-        Uri.parse(ApiConfig.attendanceList(date: date)),
+        Uri.parse(ApiConfig.mobileAttendanceList(date: date)),
         headers: await AuthHeaders.jsonHeaders(),
       );
 
@@ -130,7 +130,7 @@ class AttendanceService {
           // Fetch attendance list for this date
           final headers = await AuthHeaders.jsonHeaders();
           final response = await http.get(
-            Uri.parse(ApiConfig.attendanceList(date: dateStr)),
+            Uri.parse(ApiConfig.mobileAttendanceList(date: dateStr)),
             headers: headers,
           );
 

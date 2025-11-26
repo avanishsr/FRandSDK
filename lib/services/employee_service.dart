@@ -10,9 +10,10 @@ class EmployeeService {
   /// Get list of all active employees with department and designation names
   Future<List<Map<String, dynamic>>> getEmployeeList() async {
     try {
+      final role = await _getCurrentRole();
       final headers = await AuthHeaders.jsonHeaders();
       final response = await http.get(
-        Uri.parse(ApiConfig.employeeList()),
+        Uri.parse(ApiConfig.employeeList(role)),
         headers: headers,
       );
 
@@ -325,5 +326,27 @@ class EmployeeService {
         (route) => false,
       );
     }
+  }
+
+  Future<String> _getCurrentRole() async {
+    final authService = AuthService();
+    final userData = await authService.getUserData();
+
+    if (userData != null) {
+      final roles = userData['roles'];
+      if (roles is List && roles.isNotEmpty) {
+        final primaryRole = roles.first.toString();
+        if (primaryRole.isNotEmpty) return primaryRole;
+      }
+      final userType = userData['userType'];
+      if (userType is String && userType.isNotEmpty) {
+        if (userType.length == 1) {
+          return userType.toUpperCase();
+        }
+        return userType[0].toUpperCase() + userType.substring(1);
+      }
+    }
+
+    return 'Employee';
   }
 }

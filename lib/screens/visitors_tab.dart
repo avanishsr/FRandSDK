@@ -11,9 +11,6 @@ import '../services/visitor_service.dart';
 import '../services/employee_service.dart';
 
 final DateFormat _visitorDateFormat = DateFormat('dd MMM yyyy');
-final DateFormat _visitorDateTimeFormat = DateFormat('dd MMM yyyy HH:mm');
-
-enum VisitorDateFilter { today, upcoming, past, all }
 
 class VisitorsTab extends StatefulWidget {
   const VisitorsTab({super.key});
@@ -25,28 +22,19 @@ class VisitorsTab extends StatefulWidget {
 class _VisitorsTabState extends State<VisitorsTab> {
   final VisitorService _visitorService = VisitorService();
   final EmployeeService _employeeService = EmployeeService();
-  final TextEditingController _searchController = TextEditingController();
 
   List<Map<String, dynamic>> _visitors = [];
   List<Map<String, dynamic>> _employees = [];
   bool _isLoading = true;
   bool _isDeleting = false;
   String? _errorMessage;
-  String _searchQuery = '';
-  String? _statusFilter;
-  VisitorDateFilter _dateFilter = VisitorDateFilter.all;
+  String _activeTab = 'today';
 
   @override
   void initState() {
     super.initState();
     _loadVisitors();
     _loadEmployees();
-  }
-
-  @override
-  void dispose() {
-    _searchController.dispose();
-    super.dispose();
   }
 
   Future<void> _loadEmployees() async {
@@ -68,10 +56,36 @@ class _VisitorsTabState extends State<VisitorsTab> {
     });
 
     try {
-      final visitors = await _visitorService.getVisitors();
+      final combined = <Map<String, dynamic>>[];
+      final seenAppointments = <String>{};
+      final statuses = ['active', 'inactive'];
+
+      for (final status in statuses) {
+        List<Map<String, dynamic>> visitorsForStatus = [];
+        try {
+          visitorsForStatus = await _visitorService.getVisitors(status: status);
+        } catch (e) {
+          if (!e.toString().contains('404')) {
+            rethrow;
+          }
+          continue;
+        }
+
+        for (final visitor in visitorsForStatus) {
+          final appointmentKey = _appointmentIdFromVisitor(visitor);
+          if (appointmentKey != null && seenAppointments.contains(appointmentKey)) {
+            continue;
+          }
+          if (appointmentKey != null) {
+            seenAppointments.add(appointmentKey);
+          }
+          combined.add(visitor);
+        }
+      }
+
       if (!mounted) return;
       setState(() {
-        _visitors = visitors;
+        _visitors = combined;
         _isLoading = false;
       });
     } catch (e) {
@@ -83,78 +97,63 @@ class _VisitorsTabState extends State<VisitorsTab> {
     }
   }
 
-  List<Map<String, dynamic>> get _filteredVisitors {
-    final query = _searchQuery.toLowerCase();
-    final statusTarget = _statusFilter;
-    final now = DateTime.now();
-    final todayStart = DateTime(now.year, now.month, now.day);
-    final todayEnd = todayStart.add(const Duration(days: 1));
+  String? _appointmentIdFromVisitor(Map<String, dynamic> visitor) {
+    final latest = visitor['latestAppointment'];
+    if (latest is Map && latest['_id'] != null) {
+      return latest['_id'].toString();
+    }
+    final appointment = visitor['appointment'];
+    if (appointment is Map && appointment['_id'] != null) {
+      return appointment['_id'].toString();
+    }
+    return null;
+  }
 
-    return _visitors.where((visitor) {
-      // Search filter
-      if (query.isNotEmpty) {
-        final visitorName = (visitor['visitor_name'] ?? '').toString().toLowerCase();
-        final phoneNo = (visitor['phone_no'] ?? '').toString().toLowerCase();
-        final purpose = (visitor['latestAppointment']?['purpose_of_visit'] ?? 
-                        visitor['purpose_of_visit'] ?? '').toString().toLowerCase();
-        final visitorId = (visitor['visitor_id'] ?? '').toString().toLowerCase();
-        
-        if (!visitorName.contains(query) && 
-            !phoneNo.contains(query) && 
-            !purpose.contains(query) &&
-            !visitorId.contains(query)) {
-          return false;
-        }
-      }
-
-      // Status filter
-      if (statusTarget != null && statusTarget.isNotEmpty) {
-        final appointmentStatus = (visitor['latestAppointment']?['appointment_status'] ?? 
-                                   visitor['appointment_status'] ?? '').toString().toLowerCase();
-        final visitorStatus = (visitor['visitor_status'] ?? '').toString().toLowerCase();
-        
-        if (appointmentStatus != statusTarget.toLowerCase() && 
-            visitorStatus != statusTarget.toLowerCase()) {
-          return false;
-        }
-      }
-
-      // Date filter
-      if (_dateFilter != VisitorDateFilter.all) {
+  String _bucketForVisitor(Map<String, dynamic> visitor) {
         final appointment = visitor['latestAppointment'] ?? visitor['appointment'] ?? {};
         final startDateStr = appointment['start_date'] ?? visitor['start_date'];
-        
         if (startDateStr == null) {
-          // If no date, exclude from today/upcoming, include in past/all
-          if (_dateFilter == VisitorDateFilter.today || _dateFilter == VisitorDateFilter.upcoming) {
-            return false;
-          }
-          return true;
+      return 'today';
         }
 
         try {
           final startDate = DateTime.parse(startDateStr.toString());
-          final startDateOnly = DateTime(startDate.year, startDate.month, startDate.day);
+      final startDay = DateTime(startDate.year, startDate.month, startDate.day);
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
 
-          switch (_dateFilter) {
-            case VisitorDateFilter.today:
-              return startDateOnly.isAtSameMomentAs(todayStart) || 
-                     (startDateOnly.isBefore(todayEnd) && startDateOnly.isAfter(todayStart.subtract(const Duration(days: 1))));
-            case VisitorDateFilter.upcoming:
-              return startDateOnly.isAfter(todayStart);
-            case VisitorDateFilter.past:
-              return startDateOnly.isBefore(todayStart);
-            case VisitorDateFilter.all:
-              return true;
-          }
-        } catch (e) {
-          // If date parsing fails, include it (better to show than hide)
-          return true;
-        }
-      }
+      if (startDay.isAtSameMomentAs(today)) return 'today';
+      if (startDay.isAfter(today)) return 'upcoming';
+      return 'past';
+    } catch (_) {
+      return 'today';
+    }
+  }
 
-      return true;
-    }).toList();
+  List<Map<String, dynamic>> get _filteredVisitors {
+    final filtered = _visitors.where((visitor) => _bucketForVisitor(visitor) == _activeTab).toList();
+    if (_activeTab == 'past') {
+      filtered.sort((a, b) {
+        final aDate = _extractStartDate(a);
+        final bDate = _extractStartDate(b);
+        if (aDate == null && bDate == null) return 0;
+        if (aDate == null) return 1;
+        if (bDate == null) return -1;
+        return bDate.compareTo(aDate);
+      });
+    }
+    return filtered;
+  }
+
+  DateTime? _extractStartDate(Map<String, dynamic> visitor) {
+    final appointment = visitor['latestAppointment'] ?? visitor['appointment'] ?? {};
+    final startDateStr = appointment['start_date'] ?? visitor['start_date'];
+    if (startDateStr == null) return null;
+    try {
+      return DateTime.parse(startDateStr.toString());
+    } catch (_) {
+      return null;
+    }
   }
 
   @override
@@ -198,40 +197,8 @@ class _VisitorsTabState extends State<VisitorsTab> {
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.only(bottom: 140),
             children: [
-              // Date Filter Tabs
-              Padding(
-                padding: const EdgeInsets.all(16.0),
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      _DateFilterChip(
-                        label: 'All',
-                        isSelected: _dateFilter == VisitorDateFilter.all,
-                        onTap: () => setState(() => _dateFilter = VisitorDateFilter.all),
-                      ),
-                      const SizedBox(width: 8),
-                      _DateFilterChip(
-                        label: 'Today',
-                        isSelected: _dateFilter == VisitorDateFilter.today,
-                        onTap: () => setState(() => _dateFilter = VisitorDateFilter.today),
-                      ),
-                      const SizedBox(width: 8),
-                      _DateFilterChip(
-                        label: 'Upcoming',
-                        isSelected: _dateFilter == VisitorDateFilter.upcoming,
-                        onTap: () => setState(() => _dateFilter = VisitorDateFilter.upcoming),
-                      ),
-                      const SizedBox(width: 8),
-                      _DateFilterChip(
-                        label: 'Past',
-                        isSelected: _dateFilter == VisitorDateFilter.past,
-                        onTap: () => setState(() => _dateFilter = VisitorDateFilter.past),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
+              _buildHeader(context),
+              const SizedBox(height: 12),
               if (_visitors.isEmpty)
                 _buildEmptyState(context)
               else if (filteredVisitors.isEmpty)
@@ -241,13 +208,10 @@ class _VisitorsTabState extends State<VisitorsTab> {
                   (visitor) => _VisitorCard(
                     visitor: visitor,
                     onView: () => _showVisitorDetails(visitor),
-                    onEdit: () => _openEditVisitorSheet(visitor),
-                    onDelete: visitor['_id'] != null
-                        ? () => _confirmDelete(visitor['_id'].toString(), 
-                            visitor['visitor_name']?.toString() ?? '')
-                        : null,
+                    onDelete: _buildDeleteHandler(visitor),
                   ),
                 ),
+              const SizedBox(height: 80),
             ],
           ),
         ),
@@ -257,7 +221,7 @@ class _VisitorsTabState extends State<VisitorsTab> {
           child: FloatingActionButton.extended(
             onPressed: _openAddVisitorSheet,
             icon: const Icon(Icons.add),
-            label: const Text('Add Visitor'),
+            label: const Text('Create Visitor Pass'),
           ),
         ),
         if (_isDeleting)
@@ -271,6 +235,78 @@ class _VisitorsTabState extends State<VisitorsTab> {
     );
   }
 
+  Widget _buildHeader(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+      child: Wrap(
+        spacing: 12,
+        children: [
+          ChoiceChip(
+            label: const Text('Today'),
+            selected: _activeTab == 'today',
+            onSelected: (_) => _handleTabChange('today'),
+          ),
+          ChoiceChip(
+            label: const Text('Upcoming'),
+            selected: _activeTab == 'upcoming',
+            onSelected: (_) => _handleTabChange('upcoming'),
+          ),
+          ChoiceChip(
+            label: const Text('Past'),
+            selected: _activeTab == 'past',
+            onSelected: (_) => _handleTabChange('past'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _handleTabChange(String tab) {
+    if (_activeTab == tab) return;
+    setState(() {
+      _activeTab = tab;
+    });
+  }
+
+  VoidCallback? _buildDeleteHandler(Map<String, dynamic> visitor) {
+    // The backend delete endpoint expects the appointment _id, not visitor _id
+    final appointmentId = _resolveAppointmentId(visitor);
+    if (appointmentId == null || appointmentId.isEmpty) return null;
+    final visitorName = visitor['visitor_name']?.toString() ?? '';
+    return () => _confirmDelete(appointmentId, visitorName);
+  }
+
+  String? _resolveAppointmentId(Map<String, dynamic> visitor) {
+    // Try to get appointment _id from latestAppointment
+    final latest = visitor['latestAppointment'];
+    if (latest is Map) {
+      final appointmentId = latest['_id']?.toString();
+      if (appointmentId != null && appointmentId.isNotEmpty) return appointmentId;
+    }
+
+    // Try to get appointment _id from appointment
+    final appointment = visitor['appointment'];
+    if (appointment is Map) {
+      final appointmentId = appointment['_id']?.toString();
+      if (appointmentId != null && appointmentId.isNotEmpty) return appointmentId;
+    }
+
+    // Try to get appointment _id from appointments array
+    final appointments = visitor['appointments'];
+    if (appointments is List && appointments.isNotEmpty) {
+      final first = appointments.first;
+      if (first is Map) {
+        final appointmentId = first['_id']?.toString();
+        if (appointmentId != null && appointmentId.isNotEmpty) return appointmentId;
+      }
+    }
+
+    // Fallback: if visitor._id is actually an appointment id (for backward compatibility)
+    final directId = visitor['_id']?.toString();
+    if (directId != null && directId.isNotEmpty) return directId;
+
+    return null;
+  }
   Widget _buildEmptyState(BuildContext context, {bool showNoMatch = false}) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 48),
@@ -349,12 +385,12 @@ class _VisitorsTabState extends State<VisitorsTab> {
     }
   }
 
-  Future<void> _confirmDelete(String id, String visitorName) async {
+  Future<void> _confirmDelete(String appointmentId, String visitorName) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Delete Visitor'),
-        content: Text('Are you sure you want to delete $visitorName? This action cannot be undone.'),
+        title: const Text('Delete Appointment'),
+        content: Text('Are you sure you want to delete the appointment for $visitorName? This action cannot be undone.'),
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
           TextButton(
@@ -370,16 +406,16 @@ class _VisitorsTabState extends State<VisitorsTab> {
 
     try {
       setState(() => _isDeleting = true);
-      await _visitorService.deleteVisitor(id);
+      await _visitorService.deleteVisitor(appointmentId);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Visitor $visitorName deleted')),
+        SnackBar(content: Text('Appointment for $visitorName deleted')),
       );
       await _loadVisitors();
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to delete visitor: $e')),
+        SnackBar(content: Text('Failed to delete appointment: $e')),
       );
     } finally {
       if (mounted) {
@@ -388,7 +424,52 @@ class _VisitorsTabState extends State<VisitorsTab> {
     }
   }
 
-  void _showVisitorDetails(Map<String, dynamic> visitor) {
+  Future<void> _showVisitorDetails(Map<String, dynamic> visitor) async {
+    // The backend getVisitorById endpoint expects an appointment ID, not visitor ID
+    final appointmentId = _resolveAppointmentId(visitor);
+    
+    if (appointmentId == null || appointmentId.isEmpty) {
+      // If no appointment ID found, show cached details
+      if (!mounted) return;
+      _presentVisitorDetails(visitor);
+      return;
+    }
+
+    if (!mounted) return;
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const Center(child: CircularProgressIndicator()),
+    );
+
+    Map<String, dynamic> resolvedVisitor = Map<String, dynamic>.from(visitor);
+
+    try {
+      // Pass appointment ID to getVisitorById (backend expects appointment ID)
+      final fullVisitor = await _visitorService.getVisitorById(appointmentId);
+      resolvedVisitor.addAll(fullVisitor);
+      resolvedVisitor['latestAppointment'] =
+          fullVisitor['latestAppointment'] ??
+              fullVisitor['appointment'] ??
+              visitor['latestAppointment'] ??
+              visitor['appointment'];
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Showing cached details. Unable to fetch full data: $e')),
+        );
+      }
+    } finally {
+      if (mounted) {
+        Navigator.of(context).pop(); // close loader
+      }
+    }
+
+    if (!mounted) return;
+    _presentVisitorDetails(resolvedVisitor);
+  }
+
+  void _presentVisitorDetails(Map<String, dynamic> visitor) {
     final appointment = visitor['latestAppointment'] ?? visitor['appointment'] ?? {};
     
     showModalBottomSheet(
@@ -424,9 +505,11 @@ class _VisitorsTabState extends State<VisitorsTab> {
                 children: [
                   Chip(
                     label: Text((appointment['appointment_status'] ?? 
-                                visitor['visitor_status'] ?? 'Pending').toString()),
+                            visitor['visitor_status'] ??
+                            'Pending')
+                        .toString()),
                     backgroundColor: _statusColor(
-                      (appointment['appointment_status'] ?? visitor['visitor_status'] ?? '').toString()
+                      (appointment['appointment_status'] ?? visitor['visitor_status'] ?? '').toString(),
                     ),
                   ),
                 ],
@@ -446,17 +529,6 @@ class _VisitorsTabState extends State<VisitorsTab> {
               Row(
                 children: [
                   Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: () {
-                        Navigator.of(ctx).pop();
-                        _openEditVisitorSheet(visitor);
-                      },
-                      icon: const Icon(Icons.edit_outlined),
-                      label: const Text('Edit'),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
                     child: FilledButton(
                 onPressed: () => Navigator.of(ctx).pop(),
                 child: const Text('Close'),
@@ -475,13 +547,11 @@ class _VisitorsTabState extends State<VisitorsTab> {
 class _VisitorCard extends StatelessWidget {
   final Map<String, dynamic> visitor;
   final VoidCallback onView;
-  final VoidCallback onEdit;
   final VoidCallback? onDelete;
 
   const _VisitorCard({
     required this.visitor,
     required this.onView,
-    required this.onEdit,
     this.onDelete,
   });
 
@@ -495,6 +565,9 @@ class _VisitorCard extends StatelessWidget {
                    visitor['visitor_status'] ?? 
                    'pending').toString();
     final visitorId = visitor['visitor_id'] ?? '';
+    final hostName = visitor['host_employee_name'] ?? visitor['employee_name'] ?? '—';
+    final hostPhone = visitor['host_phone_number'] ?? '—';
+    final hostDepartment = visitor['host_department_name'] ?? visitor['department_name'];
 
     return HomeCard(
       title: visitorName,
@@ -530,6 +603,20 @@ class _VisitorCard extends StatelessWidget {
             value: purpose,
             icon: Icons.description_outlined,
           ),
+          if (hostName != '—')
+            _InfoRow(
+              label: 'Host',
+              value: hostDepartment != null && hostDepartment.toString().isNotEmpty
+                  ? '$hostName • $hostDepartment'
+                  : hostName,
+              icon: Icons.badge_outlined,
+            ),
+          if (hostPhone != '—')
+            _InfoRow(
+              label: 'Host Phone',
+              value: hostPhone,
+              icon: Icons.phone,
+          ),
           if (appointment['start_date'] != null) ...[
             _InfoRow(
               label: 'Visit Date',
@@ -554,21 +641,21 @@ class _VisitorCard extends StatelessWidget {
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: SizedBox(
-                  height: 48,
-                  child: OutlinedButton.icon(
-                    onPressed: onEdit,
-                    icon: const Icon(Icons.edit_outlined),
-                    label: const Text(
-                      'Edit',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ),
-              ),
+              // const SizedBox(width: 8),
+              // Expanded(
+              //   child: SizedBox(
+              //     height: 48,
+              //     child: OutlinedButton.icon(
+              //       onPressed: onEdit,
+              //       icon: const Icon(Icons.edit_outlined),
+              //       label: const Text(
+              //         'Edit',
+              //         maxLines: 1,
+              //         overflow: TextOverflow.ellipsis,
+              //       ),
+              //     ),
+              //   ),
+              // ),
               if (onDelete != null) ...[
                 const SizedBox(width: 8),
                 IconButton(
@@ -640,7 +727,12 @@ class _AddVisitorSheetState extends State<AddVisitorSheet> {
     _emailController.text = visitor['email'] ?? '';
     _purposeController.text = appointment['purpose_of_visit'] ?? visitor['purpose_of_visit'] ?? '';
     _hostEmployeeController.text = appointment['temp_emp_name'] ?? visitor['employee_name'] ?? '';
-    _selectedEmployeeId = appointment['temp_emp_id'] ?? visitor['host_Emp_id'] ?? '';
+    _selectedEmployeeId = _normalizeEmployeeIdValue(
+      appointment['host_Emp_id'] ??
+          visitor['host_Emp_id'] ??
+          appointment['temp_emp_id'] ??
+          visitor['temp_emp_id'],
+    );
     
     if (appointment['start_date'] != null) {
       try {
@@ -692,6 +784,35 @@ class _AddVisitorSheetState extends State<AddVisitorSheet> {
         controller.text = _visitorDateFormat.format(picked);
       });
     }
+  }
+
+  DateTime _applyTimeToDate(DateTime date, {required int hour, int minute = 0}) =>
+      DateTime(date.year, date.month, date.day, hour, minute);
+
+  void _setStartDateFromPicker(DateTime date) {
+    _startDate = _applyTimeToDate(date, hour: 9);
+    if (_expiryDate == null || !_expiryDate!.isAfter(_startDate!)) {
+      _expiryDate = _startDate!.add(const Duration(hours: 8));
+      Future.microtask(() {
+        if (_expiryDate != null) {
+          _expiryDateController.text = _visitorDateFormat.format(_expiryDate!);
+        }
+      });
+    }
+  }
+
+  void _setEndDateFromPicker(DateTime date) {
+    final normalized = _applyTimeToDate(date, hour: 17);
+    if (_startDate != null && !normalized.isAfter(_startDate!)) {
+      _expiryDate = _startDate!.add(const Duration(hours: 8));
+    } else {
+      _expiryDate = normalized;
+    }
+    Future.microtask(() {
+      if (_expiryDate != null) {
+        _expiryDateController.text = _visitorDateFormat.format(_expiryDate!);
+      }
+    });
   }
 
   Future<void> _pickImage(ImageSource source, {required ValueChanged<File> onPicked}) async {
@@ -777,16 +898,63 @@ class _AddVisitorSheetState extends State<AddVisitorSheet> {
     return file.path.split(RegExp(r'[\\/]')).last;
   }
 
+  String? _employeeIdentifier(Map<String, dynamic> employee) {
+    final possibleKeys = [
+      'employee_id',
+      'employeeId',
+      'employee_code',
+      'emp_code',
+    ];
+    for (final key in possibleKeys) {
+      final value = employee[key];
+      if (value != null) {
+        final str = value.toString().trim();
+        if (str.isNotEmpty) return str;
+      }
+    }
+    final dbId = employee['_id']?.toString().trim();
+    return (dbId != null && dbId.isNotEmpty) ? dbId : null;
+  }
+
+  String? _normalizeEmployeeIdValue(dynamic value) {
+    if (value == null) return null;
+    final str = value.toString().trim();
+    return str.isEmpty ? null : str;
+  }
+
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
 
     setState(() => _isSubmitting = true);
 
+    final aadhaar = _aadhaarNumberController.text.trim();
+    final phone = _phoneNoController.text.trim();
+
+    try {
+      if (!_isEditing) {
+        final existingVisitor =
+            await widget.visitorService.findVisitorByAadhaarOrPhone(
+          aadhaar: aadhaar,
+          phone: phone,
+        );
+
+        if (existingVisitor != null) {
+          final created = await _createAppointmentForExistingVisitor(
+            existingVisitor,
+          );
+          if (created) {
+            if (!mounted) return;
+            Navigator.of(context).pop(true);
+          }
+          return;
+        }
+      }
+
     // Build visitor object - only include email if not empty
     final visitorObj = <String, dynamic>{
       'visitor_name': _visitorNameController.text.trim(),
-      'phone_no': _phoneNoController.text.trim(),
-      'aadhaar_number': _aadhaarNumberController.text.trim(),
+        'phone_no': phone,
+        'aadhaar_number': aadhaar,
     };
     
     // Add email only if provided
@@ -810,7 +978,6 @@ class _AddVisitorSheetState extends State<AddVisitorSheet> {
     // Remove null/empty values only from top-level (not from visitor object)
     payload.removeWhere((key, value) => value == null || (value is String && value.isEmpty));
 
-    try {
       if (_isEditing && widget.visitor?['_id'] != null) {
         // Update visitor
         await widget.visitorService.updateVisitor(
@@ -837,6 +1004,84 @@ class _AddVisitorSheetState extends State<AddVisitorSheet> {
       if (mounted) {
         setState(() => _isSubmitting = false);
       }
+    }
+  }
+
+  Future<bool> _createAppointmentForExistingVisitor(
+    Map<String, dynamic> visitor,
+  ) async {
+    Map<String, dynamic>? latestAppointment;
+
+    if (visitor['latestAppointment'] is Map) {
+      latestAppointment =
+          Map<String, dynamic>.from(visitor['latestAppointment'] as Map);
+    } else if (visitor['appointment'] is Map) {
+      latestAppointment =
+          Map<String, dynamic>.from(visitor['appointment'] as Map);
+    } else if (visitor['appointments'] is List &&
+        (visitor['appointments'] as List).isNotEmpty &&
+        (visitor['appointments'] as List).first is Map) {
+      latestAppointment = Map<String, dynamic>.from(
+        (visitor['appointments'] as List).first as Map,
+      );
+    }
+
+    final appointmentId = latestAppointment?['_id']?.toString();
+
+    if (appointmentId == null || appointmentId.isEmpty) {
+      _showSnack(
+        'Visitor already exists but no appointment reference was found. Please contact your administrator.',
+      );
+      return false;
+    }
+
+    String? hostId = _selectedEmployeeId;
+    if (hostId == null || hostId.isEmpty) {
+      hostId = _normalizeEmployeeIdValue(
+        latestAppointment?['host_Emp_id'] ??
+            visitor['host_Emp_id'] ??
+            latestAppointment?['temp_emp_id'] ??
+            visitor['temp_emp_id'],
+      );
+    }
+
+    if (hostId == null || hostId.isEmpty) {
+      _showSnack('Select a host employee to schedule another appointment.');
+      return false;
+    }
+
+    final appointmentPayload = <String, dynamic>{
+      'purpose_of_visit': _purposeController.text.trim(),
+      'start_date': _startDate?.toIso8601String(),
+      'expiry_date': _expiryDate?.toIso8601String(),
+      'host_Emp_id': hostId,
+    }..removeWhere(
+        (key, value) => value == null || (value is String && value.isEmpty),
+      );
+
+    try {
+      await widget.visitorService.createVisitorAppointment(
+        appointmentId: appointmentId,
+        appointmentData: appointmentPayload,
+      );
+      final visitorId = visitor['_id']?.toString() ?? visitor['visitor_id']?.toString();
+      if (visitorId != null) {
+        try {
+          await widget.visitorService.updateVisitorStatus({
+            'visitorId': visitorId,
+            'appointment_status': 'Documents Pending',
+            'purpose_of_visit': appointmentPayload['purpose_of_visit'],
+            'start_date': appointmentPayload['start_date'],
+            'expiry_date': appointmentPayload['expiry_date'],
+          });
+        } catch (statusError) {
+          debugPrint('Warning: Failed to flag appointment as Documents Pending: $statusError');
+        }
+      }
+      return true;
+    } catch (e) {
+      _showSnack('Failed to create appointment: $e');
+      return false;
     }
   }
 
@@ -977,7 +1222,7 @@ class _AddVisitorSheetState extends State<AddVisitorSheet> {
                   },
                   onTap: () => _pickDate(
                     controller: _startDateController,
-                    onSelected: (date) => _startDate = date,
+                onSelected: (date) => _setStartDateFromPicker(date),
                     initialDate: _startDate,
                   ),
                 ),
@@ -993,44 +1238,56 @@ class _AddVisitorSheetState extends State<AddVisitorSheet> {
                     if ((value ?? '').isEmpty) {
                       return 'Select visit end date';
                     }
-                    if (_startDate != null && _expiryDate != null && _expiryDate!.isBefore(_startDate!)) {
-                      return 'End date cannot be before start date';
+                  if (_startDate != null &&
+                      _expiryDate != null &&
+                      !_expiryDate!.isAfter(_startDate!)) {
+                    return 'End date must be after start date';
                     }
                     return null;
                   },
                   onTap: () => _pickDate(
                     controller: _expiryDateController,
-                    onSelected: (date) => _expiryDate = date,
+                  onSelected: (date) => _setEndDateFromPicker(date),
                     initialDate: _expiryDate ?? _startDate,
                     firstDate: _startDate,
                   ),
                 ),
                 const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
+                DropdownButtonFormField<String?>(
                   value: _selectedEmployeeId,
                   decoration: const InputDecoration(
                     labelText: 'Host Employee',
                     hintText: 'Select host employee (optional)',
                   ),
                   items: [
-                    const DropdownMenuItem(value: null, child: Text('None')),
-                    ...widget.employees.map((emp) => DropdownMenuItem(
-                      value: emp['_id']?.toString() ?? emp['employee_id']?.toString(),
-                      child: Text('${emp['employee_name'] ?? emp['employee_id'] ?? 'N/A'}'),
-                    )),
+                    const DropdownMenuItem<String?>(
+                      value: null,
+                      child: Text('None'),
+                    ),
+                    ...widget.employees
+                        .map((emp) {
+                          final value = _employeeIdentifier(emp);
+                          if (value == null) return null;
+                          final displayName = emp['employee_name'] ?? value;
+                          return DropdownMenuItem<String?>(
+                            value: value,
+                            child: Text(displayName),
+                          );
+                        })
+                        .whereType<DropdownMenuItem<String?>>(),
                   ],
                   onChanged: (value) {
                     setState(() {
                       _selectedEmployeeId = value;
-                      if (value != null) {
+                      if (value == null) {
+                        _hostEmployeeController.clear();
+                        return;
+                      }
                         final emp = widget.employees.firstWhere(
-                          (e) => (e['_id']?.toString() ?? e['employee_id']?.toString()) == value,
-                          orElse: () => {},
+                        (e) => _employeeIdentifier(e) == value,
+                        orElse: () => <String, dynamic>{},
                         );
                         _hostEmployeeController.text = emp['employee_name'] ?? '';
-                      } else {
-                        _hostEmployeeController.clear();
-                      }
                     });
                   },
                 ),
@@ -1206,33 +1463,4 @@ Color _statusColor(String status) {
     return Colors.orange.withOpacity(0.2);
   }
   return Colors.blueGrey.withOpacity(0.2);
-}
-
-class _DateFilterChip extends StatelessWidget {
-  final String label;
-  final bool isSelected;
-  final VoidCallback onTap;
-
-  const _DateFilterChip({
-    required this.label,
-    required this.isSelected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return FilterChip(
-      label: Text(label),
-      selected: isSelected,
-      onSelected: (_) => onTap(),
-      selectedColor: Theme.of(context).colorScheme.primaryContainer,
-      checkmarkColor: Theme.of(context).colorScheme.onPrimaryContainer,
-      labelStyle: TextStyle(
-        color: isSelected
-            ? Theme.of(context).colorScheme.onPrimaryContainer
-            : Theme.of(context).colorScheme.onSurface,
-        fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-      ),
-    );
-  }
 }
