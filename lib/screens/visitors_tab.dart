@@ -255,27 +255,92 @@ class _VisitorsTabState extends State<VisitorsTab> {
   }
 
   Widget _buildHeader(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-      child: Wrap(
-        spacing: 12,
-        children: [
-          ChoiceChip(
-            label: const Text('Today'),
-            selected: _activeTab == 'today',
-            onSelected: (_) => _handleTabChange('today'),
+    return Container(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Theme.of(context).colorScheme.primary,
+            Theme.of(context).colorScheme.primaryContainer,
+          ],
+        ),
+      ),
+      child: SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withOpacity(0.2),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Icons.person_outline,
+                      size: 32,
+                      color: Colors.white,
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Visitors',
+                          style: Theme.of(context)
+                              .textTheme
+                              .headlineSmall
+                              ?.copyWith(
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold,
+                              ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'View and manage visitor appointments.',
+                          style: Theme.of(context)
+                              .textTheme
+                              .bodyMedium
+                              ?.copyWith(
+                                color: Colors.white70,
+                              ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 12,
+                children: [
+                  ChoiceChip(
+                    label: const Text('Today'),
+                    selected: _activeTab == 'today',
+                    onSelected: (_) => _handleTabChange('today'),
+                  ),
+                  ChoiceChip(
+                    label: const Text('Upcoming'),
+                    selected: _activeTab == 'upcoming',
+                    onSelected: (_) => _handleTabChange('upcoming'),
+                  ),
+                  ChoiceChip(
+                    label: const Text('Past'),
+                    selected: _activeTab == 'past',
+                    onSelected: (_) => _handleTabChange('past'),
+                  ),
+                ],
+              ),
+            ],
           ),
-          ChoiceChip(
-            label: const Text('Upcoming'),
-            selected: _activeTab == 'upcoming',
-            onSelected: (_) => _handleTabChange('upcoming'),
-          ),
-          ChoiceChip(
-            label: const Text('Past'),
-            selected: _activeTab == 'past',
-            onSelected: (_) => _handleTabChange('past'),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -329,8 +394,8 @@ class _VisitorsTabState extends State<VisitorsTab> {
   Widget _buildEmptyState(BuildContext context, {bool showNoMatch = false}) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 48),
-        child: Column(
-          children: [
+      child: Column(
+        children: [
           Icon(
             showNoMatch ? Icons.search_off : Icons.person_outline,
             size: 64,
@@ -350,15 +415,9 @@ class _VisitorsTabState extends State<VisitorsTab> {
             textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: Colors.grey),
             ),
-            const SizedBox(height: 20),
-          FilledButton.icon(
-            onPressed: _openAddVisitorSheet,
-            icon: const Icon(Icons.add),
-            label: const Text('Add Visitor'),
-            ),
-          ],
-        ),
-      );
+        ],
+      ),
+    );
     }
 
   Future<void> _openAddVisitorSheet() async {
@@ -588,7 +647,7 @@ class _VisitorsTabState extends State<VisitorsTab> {
               // Documents Section
               const SizedBox(height: 24),
               Text(
-                'Uploaded Documents',
+                'Documents',
                 style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 12),
@@ -989,6 +1048,9 @@ class _AddVisitorSheetState extends State<AddVisitorSheet> {
   String? _selectedEmployeeId;
   bool _isSubmitting = false;
 
+  // Additional visitors for bulk registration (same appointment details)
+  final List<Map<String, String>> _extraVisitors = [];
+
   bool get _isEditing => widget.visitor != null;
 
   @override
@@ -1211,41 +1273,67 @@ class _AddVisitorSheetState extends State<AddVisitorSheet> {
     final aadhaar = _aadhaarNumberController.text.trim();
     final phone = _phoneNoController.text.trim();
 
-    try {
-      if (!_isEditing) {
-        final existingVisitor =
-            await widget.visitorService.findVisitorByAadhaarOrPhone(
-          aadhaar: aadhaar,
-          phone: phone,
-        );
+    // Basic validation for extra visitors (only for create flow)
+    if (!_isEditing) {
+      for (var i = 0; i < _extraVisitors.length; i++) {
+        final v = _extraVisitors[i];
+        final name = (v['visitor_name'] ?? '').trim();
+        final vPhone = (v['phone_no'] ?? '').trim();
+        final vAadhaar = (v['aadhaar_number'] ?? '').trim();
 
-        if (existingVisitor != null) {
-          final created = await _createAppointmentForExistingVisitor(
-            existingVisitor,
-          );
-          if (created) {
-            if (!mounted) return;
-            Navigator.of(context).pop(true);
-          }
+        if (name.isEmpty || vPhone.isEmpty || vAadhaar.isEmpty) {
+          _showSnack(
+              'Please fill name, mobile and Aadhaar for visitor ${i + 2}.');
+          setState(() => _isSubmitting = false);
+          return;
+        }
+        if (vPhone.length != 10 || int.tryParse(vPhone) == null) {
+          _showSnack(
+              'Enter a valid 10-digit mobile number for visitor ${i + 2}.');
+          setState(() => _isSubmitting = false);
+          return;
+        }
+        if (vAadhaar.length != 12 || int.tryParse(vAadhaar) == null) {
+          _showSnack(
+              'Enter a valid 12-digit Aadhaar number for visitor ${i + 2}.');
+          setState(() => _isSubmitting = false);
           return;
         }
       }
+    }
 
-    // Build visitor object - only include email if not empty
-    final visitorObj = <String, dynamic>{
+    try {
+    // Build main visitor object - only include email if not empty
+    final mainVisitor = <String, dynamic>{
       'visitor_name': _visitorNameController.text.trim(),
-        'phone_no': phone,
-        'aadhaar_number': aadhaar,
+      'phone_no': phone,
+      'aadhaar_number': aadhaar,
     };
-    
-    // Add email only if provided
+
     final email = _emailController.text.trim();
     if (email.isNotEmpty) {
-      visitorObj['email'] = email;
+      mainVisitor['email'] = email;
+    }
+
+    // Build visitors list (main + any extra visitors for create flow)
+    final visitorsList = <Map<String, dynamic>>[mainVisitor];
+    if (!_isEditing) {
+      for (final v in _extraVisitors) {
+        final extra = <String, dynamic>{
+          'visitor_name': (v['visitor_name'] ?? '').trim(),
+          'phone_no': (v['phone_no'] ?? '').trim(),
+          'aadhaar_number': (v['aadhaar_number'] ?? '').trim(),
+        };
+        final vEmail = (v['email'] ?? '').trim();
+        if (vEmail.isNotEmpty) {
+          extra['email'] = vEmail;
+        }
+        visitorsList.add(extra);
+      }
     }
 
     final payload = <String, dynamic>{
-      'visitors': [visitorObj],
+      'visitors': visitorsList,
       'purpose_of_visit': _purposeController.text.trim(),
       'start_date': _startDate?.toIso8601String(),
       'expiry_date': _expiryDate?.toIso8601String(),
@@ -1278,6 +1366,16 @@ class _AddVisitorSheetState extends State<AddVisitorSheet> {
       
       if (!mounted) return;
       Navigator.of(context).pop(true);
+    } on DuplicateVisitorException catch (e) {
+      // Aadhaar already exists – create a new appointment for that visitor
+      final created = await _createAppointmentForExistingVisitor(e.visitor);
+      if (created) {
+        if (!mounted) return;
+        Navigator.of(context).pop(true);
+      } else {
+        if (!mounted) return;
+        _showSnack(e.message);
+      }
     } catch (e) {
       if (!mounted) return;
       _showSnack('Failed to ${_isEditing ? 'update' : 'create'} visitor: $e');
@@ -1307,7 +1405,10 @@ class _AddVisitorSheetState extends State<AddVisitorSheet> {
       );
     }
 
-    final appointmentId = latestAppointment?['_id']?.toString();
+    String? appointmentId = latestAppointment?['_id']?.toString();
+
+    // Fallback for duplicate-visitor error payload (uses appointment_id)
+    appointmentId ??= visitor['appointment_id']?.toString();
 
     if (appointmentId == null || appointmentId.isEmpty) {
       _showSnack(
@@ -1458,6 +1559,116 @@ class _AddVisitorSheetState extends State<AddVisitorSheet> {
                   ),
                 ),
                 const SizedBox(height: 24),
+                // Extra visitors (for first-time multi registration)
+                if (_extraVisitors.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    'Additional Visitors',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 8),
+                  ..._extraVisitors.asMap().entries.map(
+                    (entry) {
+                      final index = entry.key;
+                      final visitor = entry.value;
+                      return Card(
+                        margin: const EdgeInsets.only(bottom: 12),
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Column(
+                            children: [
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text(
+                                    'Visitor ${index + 2}',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .titleSmall
+                                        ?.copyWith(fontWeight: FontWeight.bold),
+                                  ),
+                                  IconButton(
+                                    icon: const Icon(Icons.close),
+                                    onPressed: () {
+                                      setState(() {
+                                        _extraVisitors.removeAt(index);
+                                      });
+                                    },
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              TextFormField(
+                                initialValue: visitor['visitor_name'],
+                                decoration: const InputDecoration(
+                                  labelText: 'Visitor Name *',
+                                  hintText: 'Enter visitor name',
+                                ),
+                                onChanged: (value) =>
+                                    visitor['visitor_name'] = value,
+                              ),
+                              const SizedBox(height: 12),
+                              TextFormField(
+                                initialValue: visitor['phone_no'],
+                                keyboardType: TextInputType.phone,
+                                maxLength: 10,
+                                decoration: const InputDecoration(
+                                  labelText: 'Mobile Number *',
+                                  hintText: '10-digit mobile number',
+                                ),
+                                onChanged: (value) =>
+                                    visitor['phone_no'] = value,
+                              ),
+                              const SizedBox(height: 12),
+                              TextFormField(
+                                initialValue: visitor['aadhaar_number'],
+                                keyboardType: TextInputType.number,
+                                maxLength: 12,
+                                decoration: const InputDecoration(
+                                  labelText: 'Aadhaar Number *',
+                                  hintText: '12-digit Aadhaar number',
+                                ),
+                                onChanged: (value) =>
+                                    visitor['aadhaar_number'] = value,
+                              ),
+                              const SizedBox(height: 12),
+                              TextFormField(
+                                initialValue: visitor['email'],
+                                keyboardType: TextInputType.emailAddress,
+                                decoration: const InputDecoration(
+                                  labelText: 'Email Address (optional)',
+                                ),
+                                onChanged: (value) =>
+                                    visitor['email'] = value,
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                ],
+                if (!_isEditing)
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton.icon(
+                      onPressed: () {
+                        setState(() {
+                          _extraVisitors.add({
+                            'visitor_name': '',
+                            'phone_no': '',
+                            'aadhaar_number': '',
+                            'email': '',
+                          });
+                        });
+                      },
+                      icon: const Icon(Icons.group_add),
+                      label: const Text('Add another visitor'),
+                    ),
+                  ),
+                const SizedBox(height: 16),
                 Text(
                   'Visit Information',
                   style: Theme.of(context).textTheme.titleMedium,
@@ -1560,58 +1771,6 @@ class _AddVisitorSheetState extends State<AddVisitorSheet> {
                         _hostEmployeeController.text = emp['employee_name'] ?? '';
                     });
                   },
-                ),
-                const SizedBox(height: 24),
-                Text(
-                  'Documents (Optional)',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                const SizedBox(height: 12),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Aadhaar Photo'),
-                  subtitle: Text(_fileLabel(_aadhaarPhoto)),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      OutlinedButton.icon(
-                        onPressed: () => _pickImage(ImageSource.camera, onPicked: (f) => _aadhaarPhoto = f),
-                        icon: const Icon(Icons.camera_alt),
-                        label: const Text('Camera'),
-                      ),
-                      const SizedBox(width: 8),
-                      OutlinedButton.icon(
-                        onPressed: () => _pickFile(onPicked: (f) => _aadhaarPhoto = f),
-                        icon: const Icon(Icons.upload_file),
-                        label: const Text('Upload'),
-                      ),
-                    ],
-                  ),
-                ),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Selfie Photo'),
-                  subtitle: Text(_fileLabel(_selfiePhoto)),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      OutlinedButton.icon(
-                        onPressed: () => _pickImage(ImageSource.camera, onPicked: (f) => _selfiePhoto = f),
-                        icon: const Icon(Icons.camera_alt),
-                        label: const Text('Camera'),
-                      ),
-                      const SizedBox(width: 8),
-                      OutlinedButton.icon(
-                        onPressed: () => _pickImage(ImageSource.gallery, onPicked: (f) => _selfiePhoto = f),
-                        icon: const Icon(Icons.photo_library),
-                        label: const Text('Gallery'),
-                      ),
-                    ],
-                  ),
-                ),
-                Text(
-                  'Accepted formats: PDF, JPG, PNG. Max size 5 MB per file.',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Colors.grey),
                 ),
                 const SizedBox(height: 24),
                 SizedBox(

@@ -7,6 +7,16 @@ import 'auth_headers.dart';
 import 'auth_service.dart';
 import '../main.dart';
 
+class DuplicateVisitorException implements Exception {
+  final Map<String, dynamic> visitor;
+  final String message;
+
+  DuplicateVisitorException(this.message, this.visitor);
+
+  @override
+  String toString() => message;
+}
+
 class VisitorService {
   Future<List<Map<String, dynamic>>> getVisitors({String status = 'active'}) async {
     try {
@@ -323,9 +333,15 @@ class VisitorService {
         throw Exception('Session expired. Please login again.');
       } else {
         String errorMessage = 'Failed to create visitor: ${response.statusCode}';
+        Map<String, dynamic>? duplicateVisitor;
         try {
           final errorBody = jsonDecode(response.body);
           if (errorBody is Map) {
+            if (errorBody['data'] is Map &&
+                (errorBody['data'] as Map)['visitor'] is Map) {
+              duplicateVisitor = Map<String, dynamic>.from(
+                  (errorBody['data'] as Map)['visitor'] as Map);
+            }
             errorMessage = errorBody['message'] ??
                 errorBody['error'] ??
                 errorBody['errors']?.toString() ??
@@ -336,9 +352,15 @@ class VisitorService {
             errorMessage = '$errorMessage\n${response.body}';
           }
         }
+        if (duplicateVisitor != null) {
+          throw DuplicateVisitorException(errorMessage, duplicateVisitor);
+        }
         throw Exception(errorMessage);
       }
     } catch (e) {
+      if (e is DuplicateVisitorException) {
+        rethrow;
+      }
       if (e.toString().contains('Session expired')) {
         rethrow;
       }

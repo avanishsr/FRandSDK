@@ -157,27 +157,113 @@ class _VehicleTabState extends State<VehicleTab> {
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.only(bottom: 140),
             children: [
-              // const SizedBox(height: 12),
-              // _buildSummary(context),
-              // const SizedBox(height: 8),
-              // Padding(
-              //   padding: const EdgeInsets.symmetric(horizontal: 16),
-              //   child: _buildFilters(context),
-              // ),
+              // Blue header for visual consistency with other tabs
+              Container(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      Theme.of(context).colorScheme.primary,
+                      Theme.of(context).colorScheme.primaryContainer,
+                    ],
+                  ),
+                ),
+                child: SafeArea(
+                  bottom: false,
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withOpacity(0.2),
+                                shape: BoxShape.circle,
+                              ),
+                              child: const Icon(
+                                Icons.directions_car_filled_outlined,
+                                size: 32,
+                                color: Colors.white,
+                              ),
+                            ),
+                            const SizedBox(width: 16),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'My Vehicles',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .headlineSmall
+                                        ?.copyWith(
+                                          color: Colors.white,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    'Register and manage your personal vehicles.',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodyMedium
+                                        ?.copyWith(
+                                          color: Colors.white70,
+                                        ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
               if (_vehicles.isEmpty)
                 _buildEmptyState(context)
               else if (filteredVehicles.isEmpty)
                 _buildEmptyState(context, showNoMatch: true)
               else
                 ...filteredVehicles.map(
-                  (vehicle) => _VehicleCard(
-                    vehicle: vehicle,
-                    onView: () => _showVehicleDetails(vehicle),
-                    onQr: () => _showQrCode(vehicle['vehicle_qr_code']?.toString(), vehicle['vehicle_number']?.toString() ?? 'Vehicle'),
-                    onDelete: vehicle['_id'] != null
-                        ? () => _confirmDelete(vehicle['_id'].toString(), vehicle['vehicle_number']?.toString() ?? '')
-                        : null,
-                  ),
+                  (vehicle) {
+                    final status = (vehicle['vehicle_notification_status'] ??
+                            'Awaiting Approval')
+                        .toString();
+                    final blacklistStatus =
+                        vehicle['vehicle_blacklist_status']?.toString() ?? '';
+                    final canShowQr =
+                        status == 'Approved' && blacklistStatus == 'active';
+                    final vehicleNumber =
+                        vehicle['vehicle_number']?.toString() ??
+                            vehicle['vehicle_registration_number']?.toString() ??
+                            'Vehicle';
+                    final qrData = vehicle['vehicle_qr_code']?.toString();
+
+                    return _VehicleCard(
+                      vehicle: vehicle,
+                      canShowQr: canShowQr,
+                      onView: () => _showVehicleDetails(vehicle),
+                      onQr: canShowQr
+                          ? () => _showQrCode(qrData, vehicleNumber)
+                          : null,
+                      onDownload: canShowQr
+                          ? () => _downloadQrCode(qrData, vehicleNumber)
+                          : null,
+                      onDelete: vehicle['_id'] != null
+                          ? () => _confirmDelete(
+                                vehicle['_id'].toString(),
+                                vehicle['vehicle_number']?.toString() ?? '',
+                              )
+                          : null,
+                    );
+                  },
                 ),
             ],
           ),
@@ -187,7 +273,19 @@ class _VehicleTabState extends State<VehicleTab> {
           right: 16,
           child: FloatingActionButton.extended(
             heroTag: "vehicle_fab",
-            onPressed: _openAddVehicleSheet,
+            onPressed: () {
+              // Frontend guard: max 2 vehicles per employee
+              if (_vehicles.length >= 2) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content:
+                        Text('You can register a maximum of 2 vehicles.'),
+                  ),
+                );
+                return;
+              }
+              _openAddVehicleSheet();
+            },
             icon: const Icon(Icons.add),
             label: const Text('Add Vehicle'),
           ),
@@ -417,6 +515,10 @@ class _VehicleTabState extends State<VehicleTab> {
 
   void _showVehicleDetails(Map<String, dynamic> vehicle) {
     final vehicleNumber = vehicle['vehicle_number'] ?? vehicle['vehicle_registration_number'] ?? 'Vehicle';
+    final status = (vehicle['vehicle_notification_status'] ?? 'Awaiting Approval').toString();
+    final blacklistStatus = vehicle['vehicle_blacklist_status']?.toString() ?? '';
+    final canShowQr = status == 'Approved' && blacklistStatus == 'active';
+
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -474,25 +576,26 @@ class _VehicleTabState extends State<VehicleTab> {
               _DetailRow('Insurance Valid Upto', _formatDate(vehicle['vehicle_insurance_valid_upto'])),
               _DetailRow('Created On', _formatDate(vehicle['createdAt'])),
               const SizedBox(height: 16),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: () => _showQrCode(vehicle['vehicle_qr_code']?.toString(), vehicleNumber),
-                      icon: const Icon(Icons.qr_code_2_outlined),
-                      label: const Text('View QR'),
+              if (canShowQr) ...[
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () => _showQrCode(
+                          vehicle['vehicle_qr_code']?.toString(),
+                          vehicleNumber,
+                        ),
+                        icon: const Icon(Icons.qr_code_2_outlined),
+                        label: const Text('View QR'),
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: () => _downloadQrCode(vehicle['vehicle_qr_code']?.toString(), vehicleNumber),
-                      icon: const Icon(Icons.download_outlined),
-                      label: const Text('Download QR'),
-                    ),
-                  ),
-                ],
-              ),
+                  ],
+                ),
+              ] else ...[
+                const Text(
+                  'QR code will be available after the vehicle is approved and active.',
+                ),
+              ],
               const SizedBox(height: 16),
               FilledButton(
                 onPressed: () => Navigator.of(ctx).pop(),
@@ -589,13 +692,17 @@ class _VehicleTabState extends State<VehicleTab> {
 class _VehicleCard extends StatelessWidget {
   final Map<String, dynamic> vehicle;
   final VoidCallback onView;
-  final VoidCallback onQr;
+  final VoidCallback? onQr;
+  final VoidCallback? onDownload;
   final VoidCallback? onDelete;
+  final bool canShowQr;
 
   const _VehicleCard({
     required this.vehicle,
     required this.onView,
-    required this.onQr,
+    required this.canShowQr,
+    this.onQr,
+    this.onDownload,
     this.onDelete,
   });
 
@@ -678,10 +785,29 @@ class _VehicleCard extends StatelessWidget {
                 child: SizedBox(
                   height: 48,
                   child: OutlinedButton.icon(
-                    onPressed: onQr,
+                    onPressed: canShowQr ? onQr : null,
                     icon: const Icon(Icons.qr_code),
+                    label: Text(
+                      canShowQr ? 'View QR' : 'QR after approval',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: SizedBox(
+                  height: 44,
+                  child: OutlinedButton.icon(
+                    onPressed: canShowQr ? onDownload : null,
+                    icon: const Icon(Icons.download_outlined),
                     label: const Text(
-                      'QR Code',
+                      'Download QR',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
