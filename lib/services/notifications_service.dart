@@ -14,7 +14,7 @@ class NotificationsService {
       final response = await http.get(
         Uri.parse(ApiConfig.logsList()),
         headers: await AuthHeaders.jsonHeaders(),
-      );
+      ).timeout(const Duration(seconds: 10));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
@@ -38,7 +38,7 @@ class NotificationsService {
       final response = await http.get(
         Uri.parse(ApiConfig.logsList()),
         headers: await AuthHeaders.jsonHeaders(),
-      );
+      ).timeout(const Duration(seconds: 10));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);

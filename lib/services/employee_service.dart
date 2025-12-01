@@ -15,7 +15,7 @@ class EmployeeService {
       final response = await http.get(
         Uri.parse(ApiConfig.employeeList(role)),
         headers: headers,
-      );
+      ).timeout(const Duration(seconds: 15));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
@@ -49,7 +49,7 @@ class EmployeeService {
       final response = await http.get(
         Uri.parse(ApiConfig.employeeDetails(employeeId)),
         headers: await AuthHeaders.jsonHeaders(),
-      );
+      ).timeout(const Duration(seconds: 15));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
@@ -150,7 +150,7 @@ class EmployeeService {
     try {
       final departments = await getDepartments();
       final dept = departments.firstWhere(
-        (d) => d['_id'] == departmentId,
+        (d) => d['_id']?.toString() == departmentId.toString(),
         orElse: () => <String, dynamic>{},
       );
       return dept['department_name'] as String?;

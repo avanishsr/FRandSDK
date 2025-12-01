@@ -186,6 +186,7 @@ class _VehicleTabState extends State<VehicleTab> {
           bottom: 24,
           right: 16,
           child: FloatingActionButton.extended(
+            heroTag: "vehicle_fab",
             onPressed: _openAddVehicleSheet,
             icon: const Icon(Icons.add),
             label: const Text('Add Vehicle'),

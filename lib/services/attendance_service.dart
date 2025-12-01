@@ -6,9 +6,89 @@ import '../config/api_config.dart';
 import 'auth_headers.dart';
 import 'auth_service.dart';
 import '../main.dart';
+import '../utils/date_utils.dart' as DateUtil;
+import '../utils/api_response_parser.dart';
+import 'package:intl/intl.dart';
 
 class AttendanceService {
+  /// Get attendance records by date range and group by date
+  /// Returns a map where keys are DateTime (normalized to start of day) and values are lists of attendance records
+  /// All times are converted from UTC to IST for display
+  Future<Map<DateTime, List<Map<String, dynamic>>>> getAttendanceByDateRange({
+    required DateTime start,
+    required DateTime end,
+  }) async {
+    try {
+      final startDateStr = DateFormat('yyyy-MM-dd').format(start);
+      final endDateStr = DateFormat('yyyy-MM-dd').format(end);
+      
+      final headers = await AuthHeaders.jsonHeaders();
+      final response = await http.get(
+        Uri.parse(ApiConfig.mobileAttendanceList(startDate: startDateStr, endDate: endDateStr)),
+        headers: headers,
+      ).timeout(const Duration(seconds: 30));
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        final attendanceList = ApiResponseParser.parseAttendanceList(data);
+
+        // Group records by date (converted to IST)
+        final events = <DateTime, List<Map<String, dynamic>>>{};
+
+        for (var record in attendanceList) {
+          try {
+            // Parse date and convert to IST
+            final dateValue = record['date'];
+            final inTimeValue = record['in_time'];
+            
+            DateTime? recordDate;
+            if (inTimeValue != null) {
+              final inTimeUtc = DateTime.parse(inTimeValue.toString());
+              recordDate = DateUtil.DateUtils.parseAttendanceDate(dateValue, fallbackFromInTime: inTimeUtc);
+            } else {
+              recordDate = DateUtil.DateUtils.parseAttendanceDate(dateValue);
+            }
+
+            if (recordDate == null) continue;
+
+            // Get date key (normalized to start of day in IST)
+            final dayKey = DateUtil.DateUtils.getDateKey(recordDate);
+
+            if (!events.containsKey(dayKey)) {
+              events[dayKey] = [];
+            }
+
+            // Store record with original UTC times (will be converted to IST on display)
+            events[dayKey]!.add({
+              'in_time': record['in_time'], // UTC from DB
+              'out_time': record['out_time'], // UTC from DB
+              'date': record['date'],
+              'subject_name': record['subject_name'],
+              'attendee_type': record['attendee_type'] ?? 'employee',
+            });
+          } catch (e) {
+            // Skip records with invalid dates
+            continue;
+          }
+        }
+
+        return events;
+      } else if (response.statusCode == 401) {
+        await _handleUnauthorized();
+        throw Exception('Session expired. Please login again.');
+      } else {
+        throw Exception(ApiResponseParser.extractErrorMessage(response.body, response.statusCode));
+      }
+    } catch (e) {
+      if (e.toString().contains('Session expired')) {
+        rethrow;
+      }
+      throw Exception('Error fetching attendance: $e');
+    }
+  }
+
   /// Get today's attendance status
+  /// Returns times in IST (converted from UTC)
   Future<Map<String, dynamic>> getTodayAttendance({String? employeeId}) async {
     try {
       final today = DateTime.now();
@@ -16,36 +96,29 @@ class AttendanceService {
       final response = await http.get(
         Uri.parse(ApiConfig.mobileAttendanceList(date: date)),
         headers: await AuthHeaders.jsonHeaders(),
-      );
+      ).timeout(const Duration(seconds: 15));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
-        List<Map<String, dynamic>> attendanceList = [];
-        
-        // Parse response data
-        if (data is List) {
-          attendanceList = List<Map<String, dynamic>>.from(data);
-        } else if (data is Map && data['data'] != null) {
-          attendanceList = List<Map<String, dynamic>>.from(data['data']);
-        }
+        final attendanceList = ApiResponseParser.parseAttendanceList(data);
 
-        // Filter by employee_id if provided
+        // Filter by employee_id if provided (though backend already filters)
+        List<Map<String, dynamic>> filteredList = attendanceList;
         if (employeeId != null && employeeId.isNotEmpty) {
-          attendanceList = attendanceList.where((record) {
+          filteredList = attendanceList.where((record) {
             final recordEmployeeId = record['attendee_id']?.toString() ?? 
                                    record['employee_id']?.toString() ?? '';
             return recordEmployeeId == employeeId.toString();
           }).toList();
         }
 
-        // Find the most recent record with in_time (for check-in) or the latest record
-        Map<String, dynamic>? latestRecord;
-        DateTime? inTime;
-        DateTime? outTime;
+        // Find the most recent record
+        DateTime? inTimeIst;
+        DateTime? outTimeIst;
 
-        if (attendanceList.isNotEmpty) {
+        if (filteredList.isNotEmpty) {
           // Sort by in_time descending to get the latest check-in
-          attendanceList.sort((a, b) {
+          filteredList.sort((a, b) {
             final aIn = a['in_time'];
             final bIn = b['in_time'];
             if (aIn == null && bIn == null) return 0;
@@ -58,129 +131,103 @@ class AttendanceService {
             }
           });
 
-          latestRecord = attendanceList.first;
+          final latestRecord = filteredList.first;
           final inVal = latestRecord['in_time'];
           final outVal = latestRecord['out_time'];
           
+          // Check if we have attendance (don't convert yet - UI will handle conversion)
           if (inVal != null) {
-            try {
-              inTime = DateTime.parse(inVal.toString());
-            } catch (e) {
-              // Try alternative format
-              inTime = DateTime.tryParse(inVal.toString());
-            }
+            inTimeIst = DateUtil.DateUtils.parseUtcToIst(inVal.toString());
           }
           if (outVal != null) {
-            try {
-              outTime = DateTime.parse(outVal.toString());
-            } catch (e) {
-              // Try alternative format
-              outTime = DateTime.tryParse(outVal.toString());
-            }
+            outTimeIst = DateUtil.DateUtils.parseUtcToIst(outVal.toString());
           }
+
+          // Return original UTC time strings - UI will convert to IST for display
+          return {
+            'has_attendance': inTimeIst != null || outTimeIst != null,
+            'check_in_time': inVal?.toString(), // UTC from DB
+            'check_out_time': outVal?.toString(), // UTC from DB
+          };
         }
 
+        // No attendance found
         return {
-          'has_attendance': inTime != null || outTime != null,
-          'check_in_time': inTime?.toIso8601String(),
-          'check_out_time': outTime?.toIso8601String(),
+          'has_attendance': false,
+          'check_in_time': null,
+          'check_out_time': null,
         };
       } else if (response.statusCode == 401) {
         await _handleUnauthorized();
         throw Exception('Session expired. Please login again.');
       } else {
-        throw Exception('Failed to load today\'s attendance: ${response.statusCode}');
+        throw Exception(ApiResponseParser.extractErrorMessage(response.body, response.statusCode));
       }
     } catch (e) {
+      if (e.toString().contains('Session expired')) {
+        rethrow;
+      }
       throw Exception('Error fetching today\'s attendance: $e');
     }
   }
 
   /// Get monthly attendance summary
   /// Calculates directly from attendance records to avoid join issues
+  /// Note: Backend filters by logged-in user's employee_id automatically
+  /// Times are converted from UTC to IST for calculations
   Future<Map<String, dynamic>> getMonthSummary([String? month, String? employeeId]) async {
     try {
-      if (employeeId == null || employeeId.isEmpty) {
-        return {
-          'present_days': 0,
-          'total_hours': 0.0,
-        };
-      }
-
       // Build month range
       DateTime now = DateTime.now();
       if (month != null && month.length >= 7) {
-        // expected format YYYY-MM
         final parts = month.split('-');
         final y = int.tryParse(parts[0]) ?? now.year;
         final m = int.tryParse(parts[1]) ?? now.month;
         now = DateTime(y, m, 1);
       }
-      final start = DateTime(now.year, now.month, 1);
-      final end = DateTime(now.year, now.month + 1, 0);
+      final monthRange = DateUtil.DateUtils.getMonthRange(now);
+      final start = monthRange['start']!;
+      final end = monthRange['end']!;
 
-      // Fetch attendance records for each day in the month
+      // Use the new method to get attendance by date range
+      final events = await getAttendanceByDateRange(start: start, end: end);
+
+      // Calculate summary from grouped events
       final Set<String> uniqueDates = {};
       double totalHours = 0.0;
 
-      for (var day = start; day.isBefore(end) || day.isAtSameMomentAs(end); day = day.add(const Duration(days: 1))) {
-        try {
-          final dateStr = '${day.year.toString().padLeft(4, '0')}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
-          
-          // Fetch attendance list for this date
-          final headers = await AuthHeaders.jsonHeaders();
-          final response = await http.get(
-            Uri.parse(ApiConfig.mobileAttendanceList(date: dateStr)),
-            headers: headers,
-          );
+      for (var entry in events.entries) {
+        final dayKey = entry.key;
+        final records = entry.value;
 
-          if (response.statusCode == 200) {
-            final data = jsonDecode(response.body);
-            List<Map<String, dynamic>> attendanceList = [];
-            
-            if (data is List) {
-              attendanceList = List<Map<String, dynamic>>.from(data);
-            } else if (data is Map && data['data'] != null) {
-              attendanceList = List<Map<String, dynamic>>.from(data['data']);
-            }
+        // Check if any record has both in and out time
+        bool hasCompleteAttendance = false;
+        for (var record in records) {
+          final inTime = record['in_time'];
+          final outTime = record['out_time'];
 
-            // Filter by employee_id
-            attendanceList = attendanceList.where((record) {
-              final recordEmployeeId = record['attendee_id']?.toString() ?? 
-                                     record['employee_id']?.toString() ?? '';
-              return recordEmployeeId == employeeId.toString();
-            }).toList();
+          if (inTime != null && outTime != null) {
+            hasCompleteAttendance = true;
 
-            // Process records for this day
-            bool hasCompleteAttendance = false;
-            for (var record in attendanceList) {
-              final inTime = record['in_time'];
-              final outTime = record['out_time'];
+            // Calculate hours (convert UTC to IST first)
+            try {
+              final inTimeUtc = DateTime.parse(inTime.toString());
+              final outTimeUtc = DateTime.parse(outTime.toString());
               
-              // Count as present day if has both in and out time
-              if (inTime != null && outTime != null) {
-                hasCompleteAttendance = true;
-                
-                // Calculate hours
-                try {
-                  final inDateTime = DateTime.parse(inTime.toString());
-                  final outDateTime = DateTime.parse(outTime.toString());
-                  final duration = outDateTime.difference(inDateTime);
-                  totalHours += duration.inMinutes / 60.0;
-                } catch (e) {
-                  // Skip if can't parse dates
-                }
-              }
-            }
-
-            // Add to unique dates if has complete attendance
-            if (hasCompleteAttendance) {
-              uniqueDates.add(dateStr);
+              // Convert to IST for calculation
+              final inTimeIst = DateUtil.DateUtils.utcToIst(inTimeUtc);
+              final outTimeIst = DateUtil.DateUtils.utcToIst(outTimeUtc);
+              
+              totalHours += DateUtil.DateUtils.calculateHours(inTimeIst, outTimeIst);
+            } catch (e) {
+              // Skip if can't parse dates
             }
           }
-        } catch (e) {
-          // Skip days with errors, continue to next day
-          continue;
+        }
+
+        if (hasCompleteAttendance) {
+          final dateKey = '${dayKey.year.toString().padLeft(4, '0')}-${dayKey.month.toString().padLeft(2, '0')}-${dayKey.day.toString().padLeft(2, '0')}';
+          uniqueDates.add(dateKey);
         }
       }
 
@@ -189,6 +236,9 @@ class AttendanceService {
         'total_hours': totalHours,
       };
     } catch (e) {
+      if (e.toString().contains('Session expired')) {
+        rethrow;
+      }
       throw Exception('Error fetching month summary: $e');
     }
   }
@@ -295,13 +345,9 @@ class AttendanceService {
       );
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
-        if (data is List) return List<Map<String, dynamic>>.from(data);
-        if (data is Map && data['data'] != null) {
-          return List<Map<String, dynamic>>.from(data['data']);
-        }
-        return [];
+        return ApiResponseParser.parseAttendanceList(data);
       }
-      throw Exception('Failed to load visitor attendance: ${response.statusCode}');
+      throw Exception(ApiResponseParser.extractErrorMessage(response.body, response.statusCode));
     } catch (e) {
       throw Exception('Error fetching visitor attendance: $e');
     }
@@ -316,13 +362,9 @@ class AttendanceService {
       );
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
-        if (data is List) return List<Map<String, dynamic>>.from(data);
-        if (data is Map && data['data'] != null) {
-          return List<Map<String, dynamic>>.from(data['data']);
-        }
-        return [];
+        return ApiResponseParser.parseAttendanceList(data);
       }
-      throw Exception('Failed to load contract labour attendance: ${response.statusCode}');
+      throw Exception(ApiResponseParser.extractErrorMessage(response.body, response.statusCode));
     } catch (e) {
       throw Exception('Error fetching contract labour attendance: $e');
     }

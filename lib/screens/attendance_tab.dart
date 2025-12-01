@@ -1,13 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:table_calendar/table_calendar.dart';
 import 'package:intl/intl.dart';
-import 'package:http/http.dart' as http;
-import 'dart:convert';
 import 'home_tab.dart';
 import '../services/attendance_service.dart';
 import '../services/employee_service.dart';
-import '../config/api_config.dart';
-import '../services/auth_headers.dart';
+import '../services/auth_service.dart';
+import '../utils/date_utils.dart' as DateUtil;
 
 class AttendanceTab extends StatefulWidget {
   const AttendanceTab({super.key});
@@ -47,26 +45,31 @@ class _AttendanceTabState extends AttendanceTabState {
   Future<void> _loadEmployeeAndAttendance() async {
     setState(() => _isLoading = true);
     try {
-      // Get current employee ID
-      final employeeList = await _employeeService.getEmployeeList();
-      if (employeeList.isNotEmpty) {
-        // Sort by updated_at to get the most recently updated employee
-        employeeList.sort((a, b) {
-          final aUpdated = a['updated_at'];
-          final bUpdated = b['updated_at'];
-          if (aUpdated == null && bUpdated == null) return 0;
-          if (aUpdated == null) return 1;
-          if (bUpdated == null) return -1;
+      // Get logged-in user's employee ID from auth service
+      // The backend filters attendance by the logged-in user's employee_id automatically
+      final authService = AuthService();
+      final userData = await authService.getUserData();
+      
+      if (userData != null) {
+        // Try to get employee_id from user data
+        // The backend uses user_reference_id to find the employee, then uses that employee's employee_id
+        // So we need to get the employee details using user_reference_id
+        final userReferenceId = userData['user_reference_id']?.toString();
+        if (userReferenceId != null && userReferenceId.isNotEmpty) {
           try {
-            final aDate = DateTime.parse(aUpdated.toString());
-            final bDate = DateTime.parse(bUpdated.toString());
-            return bDate.compareTo(aDate);
+            final employeeDetails = await _employeeService.getEmployeeDetails(userReferenceId);
+            _employeeId = employeeDetails['employee_id']?.toString();
           } catch (e) {
-            return 0;
+            // Fallback: try to get from employee list
+            await _getEmployeeIdFromList();
           }
-        });
-        final employee = employeeList.first;
-        _employeeId = (employee['employee_id'] ?? employee['_id']?.toString())?.toString();
+        } else {
+          // Fallback: try to get from employee list
+          await _getEmployeeIdFromList();
+        }
+      } else {
+        // Fallback: try to get from employee list
+        await _getEmployeeIdFromList();
       }
 
       await _loadAttendanceData();
@@ -80,74 +83,47 @@ class _AttendanceTabState extends AttendanceTabState {
     }
   }
 
+  Future<void> _getEmployeeIdFromList() async {
+    // Fallback: Get employee ID from employee list (for backward compatibility)
+    final employeeList = await _employeeService.getEmployeeList();
+    if (employeeList.isNotEmpty) {
+      // Sort by updated_at to get the most recently updated employee
+      employeeList.sort((a, b) {
+        final aUpdated = a['updated_at'];
+        final bUpdated = b['updated_at'];
+        if (aUpdated == null && bUpdated == null) return 0;
+        if (aUpdated == null) return 1;
+        if (bUpdated == null) return -1;
+        try {
+          final aDate = DateTime.parse(aUpdated.toString());
+          final bDate = DateTime.parse(bUpdated.toString());
+          return bDate.compareTo(aDate);
+        } catch (e) {
+          return 0;
+        }
+      });
+      final employee = employeeList.first;
+      _employeeId = (employee['employee_id'] ?? employee['_id']?.toString())?.toString();
+    }
+  }
+
   Future<void> _loadAttendanceData() async {
     try {
-      final now = DateTime.now();
-      final start = DateTime(now.year, now.month, 1);
-      final end = DateTime(now.year, now.month + 1, 0);
-      
-      // Fetch attendance records for the entire month
-      final events = <DateTime, List<Map<String, dynamic>>>{};
-      
-      // Fetch attendance list for each day in the month
-      for (var day = start; day.isBefore(end) || day.isAtSameMomentAs(end); day = day.add(const Duration(days: 1))) {
-        try {
-          final dateStr = DateFormat('yyyy-MM-dd').format(day);
-          
-          // Fetch attendance list for this date
-          final headers = await AuthHeaders.jsonHeaders();
-          final response = await http.get(
-            Uri.parse(ApiConfig.mobileAttendanceList(date: dateStr)),
-            headers: headers,
-          );
+      // Use the focused day's month instead of always using current month
+      final focusedMonth = _focusedDay;
+      final monthRange = DateUtil.DateUtils.getMonthRange(focusedMonth);
+      final start = monthRange['start']!;
+      final end = monthRange['end']!;
 
-          if (response.statusCode == 200) {
-            final data = jsonDecode(response.body);
-            List<Map<String, dynamic>> attendanceList = [];
-            
-            if (data is List) {
-              attendanceList = List<Map<String, dynamic>>.from(data);
-            } else if (data is Map && data['data'] != null) {
-              attendanceList = List<Map<String, dynamic>>.from(data['data']);
-            }
+      // Fetch attendance records using service layer (no direct HTTP calls)
+      final events = await _attendanceService.getAttendanceByDateRange(
+        start: start,
+        end: end,
+      );
 
-            // Filter by employee_id if provided
-            if (_employeeId != null && _employeeId!.isNotEmpty) {
-              attendanceList = attendanceList.where((record) {
-                final recordEmployeeId = record['attendee_id']?.toString() ?? 
-                                       record['employee_id']?.toString() ?? '';
-                return recordEmployeeId == _employeeId;
-              }).toList();
-            }
-
-            // Process filtered records for this day
-            if (attendanceList.isNotEmpty) {
-              final dayKey = DateTime(day.year, day.month, day.day);
-              final dayRecords = <Map<String, dynamic>>[];
-              
-              for (var record in attendanceList) {
-                dayRecords.add({
-                  'in_time': record['in_time'],
-                  'out_time': record['out_time'],
-                  'date': record['date'],
-                  'subject_name': record['subject_name'],
-                  'attendee_type': record['attendee_type'] ?? 'employee',
-                });
-              }
-              
-              if (dayRecords.isNotEmpty) {
-                events[dayKey] = dayRecords;
-              }
-            }
-          }
-        } catch (e) {
-          // Skip days with errors, continue to next day
-          continue;
-        }
-      }
-
-      // Get month summary filtered by employee
-      final summary = await _attendanceService.getMonthSummary(null, _employeeId);
+      // Get month summary
+      final monthStr = DateUtil.DateUtils.formatMonth(focusedMonth);
+      final summary = await _attendanceService.getMonthSummary(monthStr, _employeeId);
 
       setState(() {
         _attendanceEvents = events;
@@ -158,8 +134,12 @@ class _AttendanceTabState extends AttendanceTabState {
     } catch (e) {
       setState(() => _isLoading = false);
       if (mounted) {
+        final errorMessage = e.toString().replaceFirst('Exception: ', '');
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error loading attendance: ${e.toString()}')),
+          SnackBar(
+            content: Text('Error loading attendance: $errorMessage'),
+            duration: const Duration(seconds: 3),
+          ),
         );
       }
     }
@@ -335,11 +315,12 @@ class _AttendanceTabState extends AttendanceTabState {
                     setState(() => _calendarFormat = format);
                   },
                   onPageChanged: (focusedDay) {
-                    setState(() => _focusedDay = focusedDay);
+                    setState(() {
+                      _focusedDay = focusedDay;
+                      _isLoading = true; // Show loader when changing month
+                    });
                     // Load data for new month when page changes
-                    if (focusedDay.month != DateTime.now().month || focusedDay.year != DateTime.now().year) {
-                      _loadAttendanceData();
-                    }
+                    _loadAttendanceData();
                   },
                   calendarBuilders: CalendarBuilders(
                     defaultBuilder: (context, date, events) {
@@ -530,13 +511,8 @@ class _AttendanceTabState extends AttendanceTabState {
   }
 
   String _formatTime(dynamic timeValue) {
-    if (timeValue == null) return 'N/A';
-    try {
-      final date = DateTime.parse(timeValue.toString());
-      return DateFormat('hh:mm a').format(date);
-    } catch (e) {
-      return timeValue.toString();
-    }
+    // Use DateUtils to convert UTC to IST and format
+    return DateUtil.DateUtils.formatTimeInIst(timeValue);
   }
 }
 

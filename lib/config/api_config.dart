@@ -1,7 +1,8 @@
 class ApiConfig {
   // Base URL for API endpoints
-  //static const String baseUrl = 'https://caryn-nasial-valeria.ngrok-free.dev';
+  // static const String baseUrl = 'https://caryn-nasial-valeria.ngrok-free.dev';
   static const String baseUrl = 'http://localhost:5000';
+  static const String socketBaseUrl = 'http://localhost:4000';
   
   // API endpoint paths
   static const String apiAuth = '/api/auth';

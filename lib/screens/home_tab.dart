@@ -3,6 +3,7 @@ import '../services/employee_service.dart';
 import '../services/attendance_service.dart';
 import '../services/notifications_service.dart';
 import '../services/aadhaar_service.dart';
+import '../utils/date_utils.dart' as DateUtil;
 
 class HomeCard extends StatelessWidget {
   final String title;
@@ -92,7 +93,12 @@ class _HomeTabState extends State<HomeTab> {
           // Get department name
           String? deptName;
           if (employeeDetails['department_id'] != null) {
-            deptName = await _employeeService.getDepartmentName(employeeDetails['department_id'].toString());
+            try {
+              deptName = await _employeeService.getDepartmentName(employeeDetails['department_id'].toString());
+            } catch (e) {
+              // If department lookup fails, continue without department name
+              deptName = null;
+            }
           }
 
           setState(() {
@@ -100,6 +106,19 @@ class _HomeTabState extends State<HomeTab> {
             _departmentName = deptName;
           });
         }
+      } else {
+        // If no employees found, set loading to false and show message
+        setState(() {
+          _isLoading = false;
+          _employeeData = null;
+          _departmentName = null;
+        });
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('No employee data found. Please contact administrator.')),
+          );
+        }
+        return;
       }
 
       // Fetch today's attendance for current employee
@@ -278,10 +297,12 @@ class _HomeTabState extends State<HomeTab> {
   }
 
   String _formatTime(dynamic timeValue) {
+    // Use DateUtils to convert UTC to IST and format
     if (timeValue == null) return 'N/A';
     try {
-      final date = DateTime.parse(timeValue.toString());
-      return '${date.hour.toString().padLeft(2, '0')}:${date.minute.toString().padLeft(2, '0')}';
+      final istTime = DateUtil.DateUtils.parseUtcToIst(timeValue.toString());
+      if (istTime == null) return 'N/A';
+      return '${istTime.hour.toString().padLeft(2, '0')}:${istTime.minute.toString().padLeft(2, '0')}';
     } catch (e) {
       return timeValue.toString();
     }
@@ -519,22 +540,6 @@ class _HomeTabState extends State<HomeTab> {
               ],
             ),
           ),
-
-          // Quick Actions
-          HomeCard(
-            title: 'Quick Actions',
-            child: Wrap(
-              spacing: 12,
-              runSpacing: 12,
-              children: const [
-                _ActionChip(icon: Icons.calendar_today, label: 'View Calendar'),
-                _ActionChip(icon: Icons.person_outline, label: 'My Profile'),
-                _ActionChip(icon: Icons.local_parking_outlined, label: 'Vehicle Pass'),
-                _ActionChip(icon: Icons.notifications_none, label: 'Notifications'),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
         ],
       ),
     );

@@ -33,40 +33,17 @@ class _ProfileTabState extends State<ProfileTab> {
         _errorMessage = null;
       });
 
-      // Get last updated employee from list
-      final employeeList = await _employeeService.getEmployeeList();
-      if (employeeList.isEmpty) {
-        setState(() {
-          _isLoading = false;
-          _errorMessage = 'No employees found';
-        });
-        return;
-      }
-
-      // Sort by updated_at to get the most recently updated employee
-      employeeList.sort((a, b) {
-        final aUpdated = a['updated_at'];
-        final bUpdated = b['updated_at'];
-        if (aUpdated == null && bUpdated == null) return 0;
-        if (aUpdated == null) return 1;
-        if (bUpdated == null) return -1;
-        try {
-          final aDate = DateTime.parse(aUpdated.toString());
-          final bDate = DateTime.parse(bUpdated.toString());
-          return bDate.compareTo(aDate); // Descending order (newest first)
-        } catch (e) {
-          return 0;
-        }
-      });
-
-      // Get the last updated employee's ID
-      final lastUpdatedEmployee = employeeList.first;
-      final employeeId = lastUpdatedEmployee['_id'] ?? lastUpdatedEmployee['employee_id'];
+      // Determine the current user's employee ID
+      final authService = AuthService();
+      final userData = await authService.getUserData();
+      final employeeId = userData?['user_reference_id']?.toString() ??
+          userData?['userReferenceId']?.toString() ??
+          userData?['userEmpId']?.toString();
 
       if (employeeId == null) {
         setState(() {
           _isLoading = false;
-          _errorMessage = 'Invalid employee ID';
+          _errorMessage = 'No employee ID found for current user';
         });
         return;
       }
@@ -182,41 +159,21 @@ class _ProfileTabState extends State<ProfileTab> {
                 child: Column(
                   children: [
                     const SizedBox(height: 16),
-                    Stack(
-                      children: [
-                        CircleAvatar(
-                          radius: 50,
-                          backgroundColor: Colors.white,
-                          child: CircleAvatar(
-                            radius: 48,
-                            backgroundColor: Theme.of(context).colorScheme.surface,
-                            child: Text(
-                              initials,
-                              style: TextStyle(
-                                fontSize: 32,
-                                fontWeight: FontWeight.bold,
-                                color: Theme.of(context).colorScheme.primary,
-                              ),
-                            ),
+                    CircleAvatar(
+                      radius: 50,
+                      backgroundColor: Colors.white,
+                      child: CircleAvatar(
+                        radius: 48,
+                        backgroundColor: Theme.of(context).colorScheme.surface,
+                        child: Text(
+                          initials,
+                          style: TextStyle(
+                            fontSize: 32,
+                            fontWeight: FontWeight.bold,
+                            color: Theme.of(context).colorScheme.primary,
                           ),
                         ),
-                        Positioned(
-                          bottom: 0,
-                          right: 0,
-                          child: Container(
-                            padding: const EdgeInsets.all(4),
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              shape: BoxShape.circle,
-                            ),
-                            child: Icon(
-                              Icons.camera_alt,
-                              size: 20,
-                              color: Theme.of(context).colorScheme.primary,
-                            ),
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
                     const SizedBox(height: 16),
                     Text(

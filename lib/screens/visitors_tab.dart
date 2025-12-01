@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'home_tab.dart';
 import '../services/visitor_service.dart';
 import '../services/employee_service.dart';
+import '../config/api_config.dart';
 
 final DateFormat _visitorDateFormat = DateFormat('dd MMM yyyy');
 
@@ -29,12 +30,29 @@ class _VisitorsTabState extends State<VisitorsTab> {
   bool _isDeleting = false;
   String? _errorMessage;
   String _activeTab = 'today';
+  String? _currentRole;
 
   @override
   void initState() {
     super.initState();
     _loadVisitors();
     _loadEmployees();
+    _loadCurrentRole();
+  }
+
+  Future<void> _loadCurrentRole() async {
+    try {
+      final role = await _visitorService.getCurrentRole();
+      if (!mounted) return;
+      setState(() {
+        _currentRole = role;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _currentRole = null;
+      });
+    }
   }
 
   Future<void> _loadEmployees() async {
@@ -219,6 +237,7 @@ class _VisitorsTabState extends State<VisitorsTab> {
           bottom: 24,
           right: 16,
           child: FloatingActionButton.extended(
+            heroTag: "visitor_fab",
             onPressed: _openAddVisitorSheet,
             icon: const Icon(Icons.add),
             label: const Text('Create Visitor Pass'),
@@ -469,14 +488,59 @@ class _VisitorsTabState extends State<VisitorsTab> {
     _presentVisitorDetails(resolvedVisitor);
   }
 
+  bool _canCurrentUserApproveStatus(String rawStatus) {
+    final status = rawStatus.trim();
+    if (status.isEmpty) return false;
+
+    final role = (_currentRole ?? '').trim();
+    if (role.isEmpty) return false;
+
+    final lowerStatus = status.toLowerCase();
+    final lowerRole = role.toLowerCase();
+    final isSuperAdmin =
+        lowerRole == 'super admin' || lowerRole == 'superadmin';
+    final isCisf = lowerRole == 'cisf';
+
+    if (lowerStatus == 'approved' ||
+        lowerStatus == 'rejected' ||
+        lowerStatus.contains('rejected')) {
+      return false;
+    }
+
+    if (isSuperAdmin) {
+      return lowerStatus != 'documents pending';
+    }
+
+    if (isCisf) {
+      const blockedStatuses = {
+        'awaiting 1st stage approval',
+        'documents pending',
+        'approved by cisf',
+        'approval rejected by cisf',
+      };
+      return !blockedStatuses.contains(lowerStatus);
+    }
+
+    // Default to host/employee style permissions
+    return lowerStatus == 'awaiting 1st stage approval';
+  }
+
   void _presentVisitorDetails(Map<String, dynamic> visitor) {
     final appointment = visitor['latestAppointment'] ?? visitor['appointment'] ?? {};
+    final status = (appointment['appointment_status'] ?? 
+                   visitor['visitor_status'] ??
+                   'Pending').toString();
+    //final canApprove = status == 'Awaiting 1st Stage Approval' || 
+                      // status == 'Documents Pending' ||
+                      // status.toLowerCase().contains('pending');
+
+    final canApprove = _canCurrentUserApproveStatus(status);  
     
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       builder: (ctx) => DraggableScrollableSheet(
-        initialChildSize: 0.8,
+        initialChildSize: 0.9,
         minChildSize: 0.5,
         maxChildSize: 0.95,
         expand: false,
@@ -504,13 +568,8 @@ class _VisitorsTabState extends State<VisitorsTab> {
                 spacing: 8,
                 children: [
                   Chip(
-                    label: Text((appointment['appointment_status'] ?? 
-                            visitor['visitor_status'] ??
-                            'Pending')
-                        .toString()),
-                    backgroundColor: _statusColor(
-                      (appointment['appointment_status'] ?? visitor['visitor_status'] ?? '').toString(),
-                    ),
+                    label: Text(status),
+                    backgroundColor: _statusColor(status),
                   ),
                 ],
               ),
@@ -525,13 +584,97 @@ class _VisitorsTabState extends State<VisitorsTab> {
               _DetailRow('Expiry Date', _formatDate(appointment['expiry_date'])),
               _DetailRow('Host Employee', appointment['temp_emp_name'] ?? visitor['employee_name'] ?? '—'),
               _DetailRow('Created On', _formatDate(visitor['created_at'])),
-              const SizedBox(height: 16),
+              
+              // Documents Section
+              const SizedBox(height: 24),
+              Text(
+                'Uploaded Documents',
+                style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 12),
+              
+              // Aadhaar Photo
+              if (visitor['visitor_aadhaar_photo_url'] != null || visitor['visitor_aadhar_photo_url'] != null)
+                _DocumentSection(
+                  title: 'Aadhaar Photo',
+                  imageUrl: visitor['visitor_aadhar_photo_url'] ?? visitor['visitor_aadhaar_photo_url'],
+                ),
+              
+              // Selfie Photo
+              if (visitor['visitor_selfie_photo_url'] != null)
+                _DocumentSection(
+                  title: 'Selfie Photo',
+                  imageUrl: visitor['visitor_selfie_photo_url'],
+                ),
+              
+              // Vehicle RC Book
+              if (visitor['vehicleMaster'] != null && visitor['vehicleMaster']['vehicle_rc_book'] != null)
+                _DocumentSection(
+                  title: 'Vehicle RC Book',
+                  imageUrl: visitor['vehicle_rc_book_photo_url'] ?? 
+                           (visitor['vehicleMaster']['vehicle_rc_book'] is String && 
+                            visitor['vehicleMaster']['vehicle_rc_book'].toString().startsWith('http')
+                            ? visitor['vehicleMaster']['vehicle_rc_book']
+                            : null),
+                ),
+              
+              // Driver DL Photo
+              if (visitor['vehicleMaster'] != null && visitor['vehicleMaster']['vehicle_driver_DL_photo'] != null)
+                _DocumentSection(
+                  title: 'Driver DL Photo',
+                  imageUrl: visitor['vehicle_driver_dl_photo_url'] ?? 
+                           (visitor['vehicleMaster']['vehicle_driver_DL_photo'] is String && 
+                            visitor['vehicleMaster']['vehicle_driver_DL_photo'].toString().startsWith('http')
+                            ? visitor['vehicleMaster']['vehicle_driver_DL_photo']
+                            : null),
+                ),
+              
+              // Items/Appliances
+              if (visitor['items'] != null && visitor['items']['items'] != null)
+                _ItemsSection(items: visitor['items']['items']),
+              
+              const SizedBox(height: 24),
+              
+              // Approve/Reject Buttons
+              if (canApprove && 
+                  status != 'Approved' && 
+                  status != 'Rejected' && 
+                  !status.toLowerCase().contains('rejected'))
+                Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: () => _handleApprove(visitor, ctx),
+                        icon: const Icon(Icons.check_circle),
+                        label: const Text('Approve'),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: Colors.green,
+                          foregroundColor: Colors.white,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: () => _handleReject(visitor, ctx),
+                        icon: const Icon(Icons.cancel),
+                        label: const Text('Reject'),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: Colors.red,
+                          foregroundColor: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              
+              const SizedBox(height: 12),
               Row(
                 children: [
                   Expanded(
                     child: FilledButton(
-                onPressed: () => Navigator.of(ctx).pop(),
-                child: const Text('Close'),
+                      onPressed: () => Navigator.of(ctx).pop(),
+                      child: const Text('Close'),
                     ),
                   ),
                 ],
@@ -541,6 +684,144 @@ class _VisitorsTabState extends State<VisitorsTab> {
         ),
       ),
     );
+  }
+
+  Future<void> _handleApprove(Map<String, dynamic> visitor, BuildContext ctx) async {
+    final appointment = visitor['latestAppointment'] ?? visitor['appointment'] ?? {};
+    // Backend expects visitorId, not appointmentId
+    final visitorId = visitor['_id']?.toString() ?? visitor['visitor_id']?.toString();
+    
+    if (visitorId == null || visitorId.isEmpty) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Unable to find visitor ID')),
+      );
+      return;
+    }
+    
+    // Show confirmation dialog
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: const Text('Approve Visitor'),
+        content: const Text('Are you sure you want to approve this visitor?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(true),
+            style: FilledButton.styleFrom(backgroundColor: Colors.green),
+            child: const Text('Approve'),
+          ),
+        ],
+      ),
+    );
+    
+    if (confirmed != true) return;
+    
+    try {
+      // Show loading
+      if (!mounted) return;
+      showDialog(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => const Center(child: CircularProgressIndicator()),
+      );
+      
+      await _visitorService.approveVisitor(
+        visitorId: visitorId,
+        purposeOfVisit: appointment['purpose_of_visit']?.toString(),
+        startDate: appointment['start_date']?.toString(),
+        expiryDate: appointment['expiry_date']?.toString(),
+      );
+      
+      if (!mounted) return;
+      Navigator.of(context).pop(); // Close loading
+      Navigator.of(ctx).pop(); // Close details sheet
+      
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Visitor approved successfully')),
+      );
+      
+      await _loadVisitors();
+    } catch (e) {
+      if (!mounted) return;
+      Navigator.of(context).pop(); // Close loading
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to approve visitor: $e')),
+      );
+    }
+  }
+
+  Future<void> _handleReject(Map<String, dynamic> visitor, BuildContext ctx) async {
+    final appointment = visitor['latestAppointment'] ?? visitor['appointment'] ?? {};
+    // Backend expects visitorId, not appointmentId
+    final visitorId = visitor['_id']?.toString() ?? visitor['visitor_id']?.toString();
+    
+    if (visitorId == null || visitorId.isEmpty) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Unable to find visitor ID')),
+      );
+      return;
+    }
+    
+    // Show confirmation dialog
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: const Text('Reject Visitor'),
+        content: const Text('Are you sure you want to reject this visitor?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(true),
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            child: const Text('Reject'),
+          ),
+        ],
+      ),
+    );
+    
+    if (confirmed != true) return;
+    
+    try {
+      // Show loading
+      if (!mounted) return;
+      showDialog(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => const Center(child: CircularProgressIndicator()),
+      );
+      
+      await _visitorService.rejectVisitor(
+        visitorId: visitorId,
+        purposeOfVisit: appointment['purpose_of_visit']?.toString(),
+        startDate: appointment['start_date']?.toString(),
+        expiryDate: appointment['expiry_date']?.toString(),
+      );
+      
+      if (!mounted) return;
+      Navigator.of(context).pop(); // Close loading
+      Navigator.of(ctx).pop(); // Close details sheet
+      
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Visitor rejected successfully')),
+      );
+      
+      await _loadVisitors();
+    } catch (e) {
+      if (!mounted) return;
+      Navigator.of(context).pop(); // Close loading
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to reject visitor: $e')),
+      );
+    }
   }
 }
 
@@ -1064,20 +1345,9 @@ class _AddVisitorSheetState extends State<AddVisitorSheet> {
         appointmentId: appointmentId,
         appointmentData: appointmentPayload,
       );
-      final visitorId = visitor['_id']?.toString() ?? visitor['visitor_id']?.toString();
-      if (visitorId != null) {
-        try {
-          await widget.visitorService.updateVisitorStatus({
-            'visitorId': visitorId,
-            'appointment_status': 'Documents Pending',
-            'purpose_of_visit': appointmentPayload['purpose_of_visit'],
-            'start_date': appointmentPayload['start_date'],
-            'expiry_date': appointmentPayload['expiry_date'],
-          });
-        } catch (statusError) {
-          debugPrint('Warning: Failed to flag appointment as Documents Pending: $statusError');
-        }
-      }
+      // Backend already sets the new appointment to “Awaiting 1st Stage Approval”.
+      // Skipping the extra “Documents Pending” state keeps existing visitors on the
+      // same approval path as the web frontend (documents are already on file).
       return true;
     } catch (e) {
       _showSnack('Failed to create appointment: $e');
@@ -1463,4 +1733,164 @@ Color _statusColor(String status) {
     return Colors.orange.withOpacity(0.2);
   }
   return Colors.blueGrey.withOpacity(0.2);
+}
+
+class _DocumentSection extends StatelessWidget {
+  final String title;
+  final String? imageUrl;
+
+  const _DocumentSection({
+    required this.title,
+    this.imageUrl,
+  });
+
+  String _buildImageUrl(String? url) {
+    if (url == null || url.isEmpty) return '';
+    
+    // If URL already starts with http, return as is
+    if (url.startsWith('http://') || url.startsWith('https://')) {
+      return url;
+    }
+    
+    // Otherwise, prepend base URL
+    final baseUrl = ApiConfig.baseUrl;
+    if (url.startsWith('/')) {
+      return '$baseUrl$url';
+    }
+    return '$baseUrl/$url';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final finalUrl = _buildImageUrl(imageUrl);
+    
+    if (finalUrl.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              title,
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
+            ),
+            const SizedBox(height: 8),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: Image.network(
+                finalUrl,
+                width: double.infinity,
+                height: 200,
+                fit: BoxFit.contain,
+                loadingBuilder: (context, child, loadingProgress) {
+                  if (loadingProgress == null) return child;
+                  return Container(
+                    width: double.infinity,
+                    height: 200,
+                    color: Colors.grey[200],
+                    child: Center(
+                      child: CircularProgressIndicator(
+                        value: loadingProgress.expectedTotalBytes != null
+                            ? loadingProgress.cumulativeBytesLoaded /
+                                loadingProgress.expectedTotalBytes!
+                            : null,
+                      ),
+                    ),
+                  );
+                },
+                errorBuilder: (context, error, stackTrace) {
+                  return Container(
+                    width: double.infinity,
+                    height: 200,
+                    color: Colors.grey[200],
+                    child: const Center(
+                      child: Icon(Icons.error_outline, size: 48, color: Colors.grey),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ItemsSection extends StatelessWidget {
+  final List<dynamic> items;
+
+  const _ItemsSection({required this.items});
+
+  @override
+  Widget build(BuildContext context) {
+    if (items.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Items/Appliances',
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
+            ),
+            const SizedBox(height: 8),
+            ...items.asMap().entries.map((entry) {
+              final item = entry.value;
+              final index = entry.key;
+              final name = item is Map ? (item['name'] ?? item['appliance_name'] ?? '') : item.toString();
+              final serialNo = item is Map ? (item['serial_no'] ?? item['sr_no'] ?? '') : '';
+              
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${index + 1}. ',
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.bold,
+                          ),
+                    ),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Name: $name',
+                            style: Theme.of(context).textTheme.bodyMedium,
+                          ),
+                          if (serialNo.isNotEmpty)
+                            Text(
+                              'Serial No: $serialNo',
+                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    color: Colors.grey[600],
+                                  ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
+          ],
+        ),
+      ),
+    );
+  }
 }

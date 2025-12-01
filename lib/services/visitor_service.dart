@@ -561,6 +561,99 @@ class VisitorService {
     }
   }
 
+  /// Approve visitor appointment
+  Future<void> approveVisitor({
+    required String visitorId,
+    String? appointmentStatus,
+    String? purposeOfVisit,
+    String? startDate,
+    String? expiryDate,
+  }) async {
+    try {
+      final role = await _getCurrentRole();
+      String status;
+      
+      // Determine approval status based on role
+      if (role.toLowerCase() == 'super admin' || role.toLowerCase() == 'superadmin') {
+        status = 'Approved';
+      } else if (role.toLowerCase() == 'cisf') {
+        status = 'Approved by CISF';
+      } else {
+        status = 'Approved by Host';
+      }
+      
+      // Use provided status if available, otherwise use role-based status
+      status = appointmentStatus ?? status;
+      
+      final statusData = <String, dynamic>{
+        'visitorId': visitorId,
+        'appointment_status': status,
+      };
+      
+      if (purposeOfVisit != null) {
+        statusData['purpose_of_visit'] = purposeOfVisit;
+      }
+      if (startDate != null) {
+        statusData['start_date'] = startDate;
+      }
+      if (expiryDate != null) {
+        statusData['expiry_date'] = expiryDate;
+      }
+      
+      await updateVisitorStatus(statusData);
+    } catch (e) {
+      throw Exception('Error approving visitor: $e');
+    }
+  }
+
+  /// Reject visitor appointment
+  Future<void> rejectVisitor({
+    required String visitorId,
+    String? appointmentStatus,
+    String? purposeOfVisit,
+    String? startDate,
+    String? expiryDate,
+  }) async {
+    try {
+      final role = await _getCurrentRole();
+      String status;
+      
+      // Determine rejection status based on role
+      if (role.toLowerCase() == 'super admin' || role.toLowerCase() == 'superadmin') {
+        status = 'Rejected';
+      } else if (role.toLowerCase() == 'cisf') {
+        status = 'Approval Rejected by CISF';
+      } else {
+        status = 'Approval Rejected by Host';
+      }
+      
+      // Use provided status if available, otherwise use role-based status
+      status = appointmentStatus ?? status;
+      
+      final statusData = <String, dynamic>{
+        'visitorId': visitorId,
+        'appointment_status': status,
+      };
+      
+      if (purposeOfVisit != null) {
+        statusData['purpose_of_visit'] = purposeOfVisit;
+      }
+      if (startDate != null) {
+        statusData['start_date'] = startDate;
+      }
+      if (expiryDate != null) {
+        statusData['expiry_date'] = expiryDate;
+      }
+      
+      await updateVisitorStatus(statusData);
+    } catch (e) {
+      throw Exception('Error rejecting visitor: $e');
+    }
+  }
+
+  /// Expose current role info so UI can adjust available actions.
+  Future<String> getCurrentRole() => _getCurrentRole();
+
   static Future<void> _handleUnauthorized() async {
     final authService = AuthService();
     await authService.logout();

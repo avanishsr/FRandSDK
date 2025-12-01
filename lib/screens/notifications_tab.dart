@@ -1,5 +1,11 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:socket_io_client/socket_io_client.dart' as IO;
+
 import 'home_tab.dart';
+import '../config/api_config.dart';
 import '../services/notifications_service.dart';
 
 class NotificationsTab extends StatefulWidget {
@@ -14,11 +20,23 @@ class _NotificationsTabState extends State<NotificationsTab> {
   List<Map<String, dynamic>> _notifications = [];
   bool _isLoading = true;
   String? _errorMessage;
+  IO.Socket? _socket;
+  bool _isRealtimeConnected = false;
+  Timer? _reconnectTimer;
+  static const int _maxRealtimeItems = 80;
 
   @override
   void initState() {
     super.initState();
     _loadNotifications();
+    _connectRealtimeFeed();
+  }
+
+  @override
+  void dispose() {
+    _reconnectTimer?.cancel();
+    _socket?.dispose();
+    super.dispose();
   }
 
   Future<void> _loadNotifications() async {
@@ -39,6 +57,128 @@ class _NotificationsTabState extends State<NotificationsTab> {
         _errorMessage = 'Error loading notifications: ${e.toString()}';
       });
     }
+  }
+
+  void _connectRealtimeFeed() {
+    final socketUrl = ApiConfig.socketBaseUrl;
+    try {
+      _socket?.dispose();
+      _socket = IO.io(
+        socketUrl,
+        IO.OptionBuilder()
+            .setTransports(['websocket'])
+            .disableAutoConnect()
+            .enableReconnection()
+            .setReconnectionAttempts(5)
+            .setReconnectionDelay(2000)
+            .setTimeout(5000)
+            .build(),
+      );
+
+      _socket!
+        ..onConnect((_) {
+          if (kDebugMode) {
+            debugPrint('[Notifications] Connected to realtime feed');
+          }
+          if (!mounted) return;
+          setState(() => _isRealtimeConnected = true);
+        })
+        ..onDisconnect((_) {
+          if (kDebugMode) {
+            debugPrint('[Notifications] Disconnected from realtime feed');
+          }
+          if (!mounted) return;
+          setState(() => _isRealtimeConnected = false);
+        })
+        ..onError((data) {
+          if (kDebugMode) {
+            debugPrint('[Notifications] Socket error: $data');
+          }
+        })
+        ..on('authorized_recognition',
+            (data) => _handleRealtimeNotification(data, channel: 'authorized'))
+        ..on(
+          'unauthorized_detection',
+          (data) => _handleRealtimeNotification(
+            data,
+            channel: 'unauthorized',
+          ),
+        )
+        ..connect();
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('[Notifications] Failed to connect socket: $e');
+      }
+      _scheduleReconnect();
+    }
+  }
+
+  void _scheduleReconnect() {
+    _reconnectTimer?.cancel();
+    _reconnectTimer = Timer(const Duration(seconds: 5), () {
+      if (!mounted || _isRealtimeConnected) return;
+      _connectRealtimeFeed();
+    });
+  }
+
+  void _handleRealtimeNotification(
+    dynamic payload, {
+    required String channel,
+  }) {
+    final normalized = _normalizeRealtimePayload(payload, channel: channel);
+    if (normalized == null) return;
+
+    if (!mounted) return;
+    setState(() {
+      _notifications = [
+        normalized,
+        ..._notifications,
+      ];
+      if (_notifications.length > _maxRealtimeItems) {
+        _notifications = _notifications.sublist(0, _maxRealtimeItems);
+      }
+    });
+  }
+
+  Map<String, dynamic>? _normalizeRealtimePayload(
+    dynamic payload, {
+    required String channel,
+  }) {
+    if (payload == null) return null;
+    Map<String, dynamic> data;
+    if (payload is Map<String, dynamic>) {
+      data = Map<String, dynamic>.from(payload);
+    } else if (payload is Map) {
+      data = payload.map((key, value) => MapEntry(key.toString(), value));
+    } else {
+      return null;
+    }
+
+    final subject = data['subject_name']?.toString().trim();
+    final reason = data['reason']?.toString().trim();
+    final camera = data['camera_name']?.toString().trim();
+    final timestamp = data['create_date']?.toString() ??
+        DateTime.now().toIso8601String();
+
+    final bodyParts = <String>[];
+    if (subject != null && subject.isNotEmpty) bodyParts.add(subject);
+    if (camera != null && camera.isNotEmpty) bodyParts.add('Camera: $camera');
+    if (reason != null && reason.isNotEmpty) bodyParts.add(reason);
+    final body = bodyParts.isNotEmpty ? bodyParts.join('\n') : 'Live update';
+
+    final title = channel == 'authorized'
+        ? 'Authorized recognition'
+        : 'Unauthorized detection';
+
+    return {
+      'title': title,
+      'body': body,
+      'timestamp': timestamp,
+      'type': 'attendance',
+      'category': channel,
+      'source': 'socket',
+      'details': data,
+    };
   }
 
   @override
@@ -87,6 +227,20 @@ class _NotificationsTabState extends State<NotificationsTab> {
       child: ListView(
         padding: const EdgeInsets.all(12),
         children: [
+          if (!_isRealtimeConnected)
+            Card(
+              color: Colors.orange.withOpacity(0.15),
+              margin: const EdgeInsets.only(bottom: 12),
+              child: ListTile(
+                leading: const Icon(Icons.wifi_off, color: Colors.orange),
+                title: const Text('Realtime feed disconnected'),
+                subtitle: const Text('Pull to refresh or tap to retry connection'),
+                trailing: IconButton(
+                  icon: const Icon(Icons.refresh),
+                  onPressed: _connectRealtimeFeed,
+                ),
+              ),
+            ),
           // Summary Card
           HomeCard(
             title: 'Notifications',
