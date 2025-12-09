@@ -6,6 +6,7 @@ import '../services/attendance_service.dart';
 import '../services/employee_service.dart';
 import '../services/auth_service.dart';
 import '../utils/date_utils.dart' as DateUtil;
+import '../utils/app_text_styles.dart';
 
 class AttendanceTab extends StatefulWidget {
   const AttendanceTab({super.key});
@@ -189,35 +190,34 @@ class _AttendanceTabState extends AttendanceTabState {
             child: SafeArea(
               bottom: false,
               child: Padding(
-                padding: const EdgeInsets.all(24),
-          child: Column(
-            children: [
-              Container(
-                      padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
                         color: Colors.white.withOpacity(0.2),
                         shape: BoxShape.circle,
                       ),
                       child: const Icon(
                         Icons.calendar_month,
-                        size: 48,
+                        size: 32,
                         color: Colors.white,
                       ),
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 12),
                     Text(
                       'Attendance Calendar',
-                      style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                            color: Colors.white,
-                            fontWeight: FontWeight.bold,
-                          ),
+                      style: AppTextStyles.screenTitle(context).copyWith(
+                        color: Colors.white,
+                      ),
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 2),
                     Text(
                       DateFormat('MMMM yyyy').format(_focusedDay),
-                      style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                            color: Colors.white70,
-                          ),
+                      style: AppTextStyles.subtitle(context).copyWith(
+                        color: Colors.white70,
+                      ),
                     ),
                   ],
                 ),
@@ -439,9 +439,9 @@ class _AttendanceTabState extends AttendanceTabState {
                         Text(
                           'No attendance recorded for this day',
                           textAlign: TextAlign.center,
-                          style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                                color: Colors.grey,
-                              ),
+                          style: AppTextStyles.bodyMedium(context).copyWith(
+                            color: Colors.grey,
+                          ),
                         ),
                       ],
                     ),
@@ -451,11 +451,11 @@ class _AttendanceTabState extends AttendanceTabState {
                       // Any attendance on the day is treated as Present (green)
                       const Color presentColor = Colors.green;
                       return Container(
-                        margin: const EdgeInsets.only(bottom: 12),
-                        padding: const EdgeInsets.all(16),
+                        margin: const EdgeInsets.only(bottom: 10),
+                        padding: const EdgeInsets.all(12),
                         decoration: BoxDecoration(
                           color: presentColor.withOpacity(0.1),
-                          borderRadius: BorderRadius.circular(12),
+                          borderRadius: BorderRadius.circular(10),
                           border: Border.all(
                             color: presentColor.withOpacity(0.3),
                           ),
@@ -463,49 +463,47 @@ class _AttendanceTabState extends AttendanceTabState {
                         child: Row(
                           children: [
                             Container(
-                              padding: const EdgeInsets.all(12),
+                              padding: const EdgeInsets.all(8),
                               decoration: BoxDecoration(
                                 color: presentColor.withOpacity(0.2),
-                                borderRadius: BorderRadius.circular(10),
+                                borderRadius: BorderRadius.circular(8),
                               ),
                               child: Icon(
                                 Icons.check_circle,
                                 color: presentColor,
-                                size: 24,
+                                size: 20,
                               ),
                             ),
-                            const SizedBox(width: 16),
+                            const SizedBox(width: 12),
                             Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
                                     event['subject_name'] ?? 'Unknown',
-                                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                                          fontWeight: FontWeight.bold,
-                                        ),
+                                    style: AppTextStyles.cardTitle(context),
                                   ),
-                                  const SizedBox(height: 8),
+                                  const SizedBox(height: 6),
                                   if (event['in_time'] != null)
                                     Row(
                                       children: [
-                                        const Icon(Icons.login, size: 16, color: Colors.green),
-                                        const SizedBox(width: 8),
+                                        const Icon(Icons.login, size: 14, color: Colors.green),
+                                        const SizedBox(width: 6),
                                         Text(
                                           'Check-in: ${_formatTime(event['in_time'])}',
-                                          style: Theme.of(context).textTheme.bodyMedium,
+                                          style: AppTextStyles.bodySmall(context),
                                         ),
                                       ],
                                     ),
                                   if (event['out_time'] != null) ...[
-                                    const SizedBox(height: 4),
+                                    const SizedBox(height: 3),
                                     Row(
                                       children: [
-                                        const Icon(Icons.logout, size: 16, color: Colors.green),
-                                        const SizedBox(width: 8),
+                                        const Icon(Icons.logout, size: 14, color: Colors.green),
+                                        const SizedBox(width: 6),
                                         Text(
                                           'Check-out: ${_formatTime(event['out_time'])}',
-                                          style: Theme.of(context).textTheme.bodyMedium,
+                                          style: AppTextStyles.bodySmall(context),
                                         ),
                                       ],
                                     ),

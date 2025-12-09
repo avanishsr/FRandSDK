@@ -8,6 +8,7 @@ import 'package:intl/intl.dart';
 
 import 'home_tab.dart';
 import '../services/vehicle_service.dart';
+import '../utils/app_text_styles.dart';
 
 final DateFormat _vehicleDateFormat = DateFormat('dd MMM yyyy');
 
@@ -172,55 +173,47 @@ class _VehicleTabState extends State<VehicleTab> {
                 child: SafeArea(
                   bottom: false,
                   child: Padding(
-                    padding: const EdgeInsets.all(24),
+                    padding: const EdgeInsets.all(16),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Row(
                           children: [
                             Container(
-                              padding: const EdgeInsets.all(12),
+                              padding: const EdgeInsets.all(10),
                               decoration: BoxDecoration(
                                 color: Colors.white.withOpacity(0.2),
                                 shape: BoxShape.circle,
                               ),
                               child: const Icon(
                                 Icons.directions_car_filled_outlined,
-                                size: 32,
+                                size: 24,
                                 color: Colors.white,
                               ),
                             ),
-                            const SizedBox(width: 16),
+                            const SizedBox(width: 12),
                             Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
                                     'My Vehicles',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .headlineSmall
-                                        ?.copyWith(
-                                          color: Colors.white,
-                                          fontWeight: FontWeight.bold,
-                                        ),
+                                    style: AppTextStyles.screenTitle(context).copyWith(
+                                      color: Colors.white,
+                                    ),
                                   ),
-                                  const SizedBox(height: 4),
+                                  const SizedBox(height: 2),
                                   Text(
                                     'Register and manage your personal vehicles.',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .bodyMedium
-                                        ?.copyWith(
-                                          color: Colors.white70,
-                                        ),
+                                    style: AppTextStyles.subtitle(context).copyWith(
+                                      color: Colors.white70,
+                                    ),
                                   ),
                                 ],
                               ),
                             ),
                           ],
                         ),
-                        const SizedBox(height: 12),
                       ],
                     ),
                   ),
@@ -771,14 +764,16 @@ class _VehicleCard extends StatelessWidget {
         children: [
           Text(
             vehicleType,
-            style: Theme.of(context).textTheme.titleMedium,
+            style: AppTextStyles.bodyMedium(context),
+          ),
+          const SizedBox(height: 10),
+          Chip(
+            label: Text(status, style: AppTextStyles.bodySmall(context)),
+            backgroundColor: _statusColor(status),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            labelPadding: const EdgeInsets.symmetric(horizontal: 4),
           ),
           const SizedBox(height: 12),
-          Chip(
-            label: Text(status),
-            backgroundColor: _statusColor(status),
-          ),
-          const SizedBox(height: 16),
           _InfoRow(
             label: 'Owner',
             value: owner,
@@ -799,32 +794,34 @@ class _VehicleCard extends StatelessWidget {
             value: rcExpiry,
             icon: Icons.calendar_month,
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
           Row(
             children: [
               Expanded(
                 child: SizedBox(
-                  height: 48,
+                  height: 40,
                   child: OutlinedButton.icon(
                     onPressed: onView,
-                    icon: const Icon(Icons.info_outline),
-                    label: const Text(
+                    icon: const Icon(Icons.info_outline, size: 18),
+                    label: Text(
                       'Details',
+                      style: AppTextStyles.buttonText(context),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               Expanded(
                 child: SizedBox(
-                  height: 48,
+                  height: 40,
                   child: OutlinedButton.icon(
                     onPressed: canShowQr ? onQr : null,
-                    icon: const Icon(Icons.qr_code),
+                    icon: const Icon(Icons.qr_code, size: 18),
                     label: Text(
                       canShowQr ? 'View QR' : 'QR after approval',
+                      style: AppTextStyles.buttonText(context),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -833,17 +830,18 @@ class _VehicleCard extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           Row(
             children: [
               Expanded(
                 child: SizedBox(
-                  height: 44,
+                  height: 40,
                   child: OutlinedButton.icon(
                     onPressed: canShowQr ? onDownload : null,
-                    icon: const Icon(Icons.download_outlined),
-                    label: const Text(
+                    icon: const Icon(Icons.download_outlined, size: 18),
+                    label: Text(
                       'Download QR',
+                      style: AppTextStyles.buttonText(context),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -851,23 +849,25 @@ class _VehicleCard extends StatelessWidget {
                 ),
               ),
               if (onDelete != null) ...[
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 IconButton(
                   tooltip: 'Remove',
                   onPressed: onDelete,
-                  icon: const Icon(Icons.delete_forever, color: Colors.red),
+                  icon: const Icon(Icons.delete_forever, color: Colors.red, size: 22),
+                  padding: const EdgeInsets.all(8),
+                  constraints: const BoxConstraints(),
                 ),
               ],
             ],
           ),
           if (isApproved && onDownloadPass != null) ...[
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
             SizedBox(
               width: double.infinity,
-              height: 44,
+              height: 40,
               child: FilledButton.icon(
                 onPressed: onDownloadPass,
-                icon: const Icon(Icons.description),
+                icon: const Icon(Icons.description, size: 18),
                 label: const Text(
                   'Download Pass',
                   maxLines: 1,
@@ -1447,16 +1447,16 @@ class _InfoRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
+      padding: const EdgeInsets.symmetric(vertical: 3),
       child: Row(
         children: [
           Icon(icon, size: 16, color: Theme.of(context).colorScheme.onSurfaceVariant),
-          const SizedBox(width: 8),
-          Text('$label: ', style: Theme.of(context).textTheme.bodySmall),
+          const SizedBox(width: 6),
+          Text('$label: ', style: AppTextStyles.label(context)),
           Expanded(
             child: Text(
               value,
-              style: Theme.of(context).textTheme.bodyMedium,
+              style: AppTextStyles.value(context),
             ),
           ),
         ],
@@ -1474,23 +1474,21 @@ class _DetailRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SizedBox(
-            width: 140,
+            width: 120,
             child: Text(
               label,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
+              style: AppTextStyles.label(context),
             ),
           ),
           Expanded(
             child: Text(
               value,
-              style: Theme.of(context).textTheme.bodyMedium,
+              style: AppTextStyles.value(context),
             ),
           ),
         ],

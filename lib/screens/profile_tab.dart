@@ -6,6 +6,7 @@ import '../services/employee_service.dart';
 import '../services/auth_service.dart';
 import '../config/api_config.dart';
 import '../main.dart';
+import '../utils/app_text_styles.dart';
 
 class ProfileTab extends StatefulWidget {
   const ProfileTab({super.key});
@@ -227,17 +228,16 @@ class _ProfileTabState extends State<ProfileTab> {
                     const SizedBox(height: 16),
                     Text(
                       employeeName,
-                      style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                            color: Colors.white,
-                            fontWeight: FontWeight.bold,
-                          ),
+                      style: AppTextStyles.welcomeText(context).copyWith(
+                        color: Colors.white,
+                      ),
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 2),
                     Text(
                       employee['employee_id'] ?? 'N/A',
-                      style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                            color: Colors.white70,
-                          ),
+                      style: AppTextStyles.subtitle(context).copyWith(
+                        color: Colors.white70,
+                      ),
                     ),
                     const SizedBox(height: 12),
                     Container(

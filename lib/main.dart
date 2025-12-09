@@ -21,6 +21,24 @@ class MyApp extends StatelessWidget {
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.indigo),
         useMaterial3: true,
+        textTheme: const TextTheme(
+          // Screen titles
+          headlineSmall: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+          // Card titles
+          titleLarge: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+          titleMedium: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+          titleSmall: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+          // Body text
+          bodyLarge: TextStyle(fontSize: 15),
+          bodyMedium: TextStyle(fontSize: 14),
+          bodySmall: TextStyle(fontSize: 12),
+          // Labels
+          labelLarge: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+          labelMedium: TextStyle(fontSize: 12),
+          labelSmall: TextStyle(fontSize: 11),
+          // Stats
+          headlineMedium: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
+        ),
       ),
       home: const LoginPage(),
     );

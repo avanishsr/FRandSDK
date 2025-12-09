@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'home_tab.dart';
 import '../services/visitor_service.dart';
+import '../utils/app_text_styles.dart';
 import '../services/employee_service.dart';
 import '../config/api_config.dart';
 
@@ -309,41 +310,34 @@ class _VisitorsTabState extends State<VisitorsTab> {
               Row(
                 children: [
                   Container(
-                    padding: const EdgeInsets.all(12),
+                    padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
                       color: Colors.white.withOpacity(0.2),
                       shape: BoxShape.circle,
                     ),
                     child: const Icon(
                       Icons.person_outline,
-                      size: 32,
+                      size: 24,
                       color: Colors.white,
                     ),
                   ),
-                  const SizedBox(width: 16),
+                  const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
                           'Visitors',
-                          style: Theme.of(context)
-                              .textTheme
-                              .headlineSmall
-                              ?.copyWith(
-                                color: Colors.white,
-                                fontWeight: FontWeight.bold,
-                              ),
+                          style: AppTextStyles.screenTitle(context).copyWith(
+                            color: Colors.white,
+                          ),
                         ),
-                        const SizedBox(height: 4),
+                        const SizedBox(height: 2),
                         Text(
                           'View and manage visitor appointments.',
-                          style: Theme.of(context)
-                              .textTheme
-                              .bodyMedium
-                              ?.copyWith(
-                                color: Colors.white70,
-                              ),
+                          style: AppTextStyles.subtitle(context).copyWith(
+                            color: Colors.white70,
+                          ),
                         ),
                       ],
                     ),
@@ -426,7 +420,7 @@ class _VisitorsTabState extends State<VisitorsTab> {
   }
   Widget _buildEmptyState(BuildContext context, {bool showNoMatch = false}) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 48),
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 40),
       child: Column(
         children: [
           Icon(
@@ -437,16 +431,16 @@ class _VisitorsTabState extends State<VisitorsTab> {
             const SizedBox(height: 16),
             Text(
             showNoMatch ? 'No visitors match your filters' : 'No visitors registered yet',
-              style: Theme.of(context).textTheme.titleMedium,
+              style: AppTextStyles.cardTitle(context),
             textAlign: TextAlign.center,
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
             Text(
             showNoMatch
                 ? 'Try adjusting your search keywords or filters.'
                 : 'Add your first visitor to get started.',
             textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: Colors.grey),
+              style: AppTextStyles.bodyMedium(context).copyWith(color: Colors.grey),
             ),
         ],
       ),
@@ -637,7 +631,7 @@ class _VisitorsTabState extends State<VisitorsTab> {
         maxChildSize: 0.95,
         expand: false,
         builder: (_, controller) => Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           child: ListView(
             controller: controller,
             children: [
@@ -646,7 +640,7 @@ class _VisitorsTabState extends State<VisitorsTab> {
                   Expanded(
                     child: Text(
                       'Visitor Details',
-                      style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold),
+                      style: AppTextStyles.screenTitle(context),
                     ),
                   ),
                   IconButton(
@@ -681,7 +675,7 @@ class _VisitorsTabState extends State<VisitorsTab> {
               const SizedBox(height: 24),
               Text(
                 'Documents',
-                style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+                style: AppTextStyles.cardTitle(context),
               ),
               const SizedBox(height: 12),
               
@@ -1559,7 +1553,7 @@ class _AddVisitorSheetState extends State<AddVisitorSheet> {
       padding: EdgeInsets.only(bottom: bottomInset),
       child: SingleChildScrollView(
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           child: Form(
             key: _formKey,
             child: Column(
@@ -1570,7 +1564,7 @@ class _AddVisitorSheetState extends State<AddVisitorSheet> {
                     Expanded(
                       child: Text(
                         _isEditing ? 'Edit Visitor' : 'Register Visitor',
-                        style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold),
+                        style: AppTextStyles.screenTitle(context),
                       ),
                     ),
                     IconButton(
@@ -1582,12 +1576,12 @@ class _AddVisitorSheetState extends State<AddVisitorSheet> {
                 const SizedBox(height: 8),
                 Text(
                   'Fill in the visitor details below',
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: Colors.grey),
+                  style: AppTextStyles.bodyMedium(context).copyWith(color: Colors.grey),
                 ),
-                const SizedBox(height: 24),
+                const SizedBox(height: 20),
                 Text(
                   'Visitor Information',
-                  style: Theme.of(context).textTheme.titleMedium,
+                  style: AppTextStyles.sectionHeader(context),
                 ),
                 const SizedBox(height: 12),
                 TextFormField(
@@ -1901,16 +1895,16 @@ class _InfoRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
+      padding: const EdgeInsets.symmetric(vertical: 3),
       child: Row(
         children: [
           Icon(icon, size: 16, color: Theme.of(context).colorScheme.onSurfaceVariant),
-          const SizedBox(width: 8),
-          Text('$label: ', style: Theme.of(context).textTheme.bodySmall),
+          const SizedBox(width: 6),
+          Text('$label: ', style: AppTextStyles.label(context)),
           Expanded(
             child: Text(
               value,
-              style: Theme.of(context).textTheme.bodyMedium,
+              style: AppTextStyles.value(context),
             ),
           ),
         ],
@@ -1928,23 +1922,21 @@ class _DetailRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SizedBox(
-            width: 140,
+            width: 120,
             child: Text(
               label,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
+              style: AppTextStyles.label(context),
             ),
           ),
           Expanded(
             child: Text(
               value,
-              style: Theme.of(context).textTheme.bodyMedium,
+              style: AppTextStyles.value(context),
             ),
           ),
         ],
