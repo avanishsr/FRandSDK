@@ -223,11 +223,44 @@ class _VisitorsTabState extends State<VisitorsTab> {
                 _buildEmptyState(context, showNoMatch: true)
               else
                 ...filteredVisitors.map(
-                  (visitor) => _VisitorCard(
-                    visitor: visitor,
-                    onView: () => _showVisitorDetails(visitor),
-                    onDelete: _buildDeleteHandler(visitor),
-                  ),
+                  (visitor) {
+                    final appointment = visitor['latestAppointment'] ?? visitor['appointment'] ?? {};
+                    final status = (appointment['appointment_status'] ?? 
+                                 visitor['visitor_status'] ?? 
+                                 'pending').toString();
+                    final isApproved = status.toLowerCase() == 'approved';
+                    final visitorId = visitor['_id']?.toString();
+                    final visitorName = visitor['visitor_name']?.toString() ?? 'Visitor';
+                    final hostName = visitor['host_employee_name'] ?? visitor['employee_name'] ?? '';
+                    final startDate = appointment['start_date']?.toString();
+                    final expiryDate = appointment['expiry_date']?.toString();
+                    String? appointmentDate;
+                    if (startDate != null && expiryDate != null) {
+                      try {
+                        final start = DateTime.parse(startDate);
+                        final end = DateTime.parse(expiryDate);
+                        final dateFormat = DateFormat('dd MMM yyyy');
+                        appointmentDate = '${dateFormat.format(start)} - ${dateFormat.format(end)}';
+                      } catch (_) {
+                        appointmentDate = '$startDate - $expiryDate';
+                      }
+                    }
+
+                    return _VisitorCard(
+                      visitor: visitor,
+                      isApproved: isApproved,
+                      onView: () => _showVisitorDetails(visitor),
+                      onDelete: _buildDeleteHandler(visitor),
+                      onDownloadPass: isApproved && visitorId != null
+                          ? () => _downloadVisitorPass(
+                                visitorId,
+                                visitorName,
+                                hostName: hostName.isNotEmpty ? hostName : null,
+                                appointmentDate: appointmentDate,
+                              )
+                          : null,
+                    );
+                  },
                 ),
               const SizedBox(height: 80),
             ],
@@ -814,6 +847,63 @@ class _VisitorsTabState extends State<VisitorsTab> {
     }
   }
 
+  Future<void> _downloadVisitorPass(String visitorId, String visitorName, {String? hostName, String? appointmentDate}) async {
+    try {
+      if (!mounted) return;
+      
+      // Show loading indicator
+      showDialog(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => const Center(
+          child: Card(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CircularProgressIndicator(),
+                  SizedBox(height: 16),
+                  Text('Downloading visitor pass...'),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final filePath = await _visitorService.downloadVisitorPass(
+        visitorId,
+        visitorName,
+        hostName: hostName,
+        appointmentDate: appointmentDate,
+      );
+      
+      if (!mounted) return;
+      Navigator.of(context).pop(); // Close loading dialog
+
+      final fileName = filePath.split(RegExp(r'[\\/]')).last;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Visitor pass downloaded: $fileName'),
+          action: SnackBarAction(
+            label: 'OK',
+            onPressed: () {},
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      Navigator.of(context).pop(); // Close loading dialog if still open
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to download visitor pass: ${e.toString()}'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
+
   Future<void> _handleReject(Map<String, dynamic> visitor, BuildContext ctx) async {
     final appointment = visitor['latestAppointment'] ?? visitor['appointment'] ?? {};
     // Backend expects visitorId, not appointmentId
@@ -888,11 +978,15 @@ class _VisitorCard extends StatelessWidget {
   final Map<String, dynamic> visitor;
   final VoidCallback onView;
   final VoidCallback? onDelete;
+  final VoidCallback? onDownloadPass;
+  final bool isApproved;
 
   const _VisitorCard({
     required this.visitor,
     required this.onView,
+    required this.isApproved,
     this.onDelete,
+    this.onDownloadPass,
   });
 
   @override
@@ -981,21 +1075,6 @@ class _VisitorCard extends StatelessWidget {
                   ),
                 ),
               ),
-              // const SizedBox(width: 8),
-              // Expanded(
-              //   child: SizedBox(
-              //     height: 48,
-              //     child: OutlinedButton.icon(
-              //       onPressed: onEdit,
-              //       icon: const Icon(Icons.edit_outlined),
-              //       label: const Text(
-              //         'Edit',
-              //         maxLines: 1,
-              //         overflow: TextOverflow.ellipsis,
-              //       ),
-              //     ),
-              //   ),
-              // ),
               if (onDelete != null) ...[
                 const SizedBox(width: 8),
                 IconButton(
@@ -1006,6 +1085,22 @@ class _VisitorCard extends StatelessWidget {
               ],
             ],
           ),
+          if (isApproved && onDownloadPass != null) ...[
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              height: 44,
+              child: FilledButton.icon(
+                onPressed: onDownloadPass,
+                icon: const Icon(Icons.description),
+                label: const Text(
+                  'Download Pass',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );

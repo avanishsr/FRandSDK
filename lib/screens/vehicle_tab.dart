@@ -236,25 +236,28 @@ class _VehicleTabState extends State<VehicleTab> {
                     final status = (vehicle['vehicle_notification_status'] ??
                             'Awaiting Approval')
                         .toString();
-                    final blacklistStatus =
-                        vehicle['vehicle_blacklist_status']?.toString() ?? '';
-                    final canShowQr =
-                        status == 'Approved' && blacklistStatus == 'active';
+                    final isApproved = status == 'Approved';
+                    final canShowQr = isApproved; // Only check approval status
                     final vehicleNumber =
                         vehicle['vehicle_number']?.toString() ??
                             vehicle['vehicle_registration_number']?.toString() ??
                             'Vehicle';
                     final qrData = vehicle['vehicle_qr_code']?.toString();
+                    final vehicleId = vehicle['_id']?.toString();
 
                     return _VehicleCard(
                       vehicle: vehicle,
                       canShowQr: canShowQr,
+                      isApproved: isApproved,
                       onView: () => _showVehicleDetails(vehicle),
                       onQr: canShowQr
                           ? () => _showQrCode(qrData, vehicleNumber)
                           : null,
                       onDownload: canShowQr
                           ? () => _downloadQrCode(qrData, vehicleNumber)
+                          : null,
+                      onDownloadPass: isApproved && vehicleId != null
+                          ? () => _downloadVehiclePass(vehicleId, vehicleNumber)
                           : null,
                       onDelete: vehicle['_id'] != null
                           ? () => _confirmDelete(
@@ -516,8 +519,7 @@ class _VehicleTabState extends State<VehicleTab> {
   void _showVehicleDetails(Map<String, dynamic> vehicle) {
     final vehicleNumber = vehicle['vehicle_number'] ?? vehicle['vehicle_registration_number'] ?? 'Vehicle';
     final status = (vehicle['vehicle_notification_status'] ?? 'Awaiting Approval').toString();
-    final blacklistStatus = vehicle['vehicle_blacklist_status']?.toString() ?? '';
-    final canShowQr = status == 'Approved' && blacklistStatus == 'active';
+    final canShowQr = status == 'Approved';
 
     showModalBottomSheet(
       context: context,
@@ -547,19 +549,9 @@ class _VehicleTabState extends State<VehicleTab> {
                 ],
               ),
               const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                children: [
-                  Chip(
-                    label: Text((vehicle['vehicle_notification_status'] ?? 'Awaiting Approval').toString()),
-                    backgroundColor: _statusColor(vehicle['vehicle_notification_status']?.toString() ?? ''),
-                  ),
-                  if (vehicle['vehicle_blacklist_status'] != null)
-                    Chip(
-                      label: Text(vehicle['vehicle_blacklist_status'].toString()),
-                      backgroundColor: _statusColor(vehicle['vehicle_blacklist_status'].toString()),
-                    ),
-                ],
+              Chip(
+                label: Text((vehicle['vehicle_notification_status'] ?? 'Awaiting Approval').toString()),
+                backgroundColor: _statusColor(vehicle['vehicle_notification_status']?.toString() ?? ''),
               ),
               const SizedBox(height: 16),
               _DetailRow('Vehicle Number', vehicle['vehicle_number'] ?? vehicle['vehicle_registration_number'] ?? 'N/A'),
@@ -687,6 +679,58 @@ class _VehicleTabState extends State<VehicleTab> {
     }
   }
 
+  Future<void> _downloadVehiclePass(String vehicleId, String vehicleNumber) async {
+    try {
+      if (!mounted) return;
+      
+      // Show loading indicator
+      showDialog(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => const Center(
+          child: Card(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CircularProgressIndicator(),
+                  SizedBox(height: 16),
+                  Text('Downloading vehicle pass...'),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final filePath = await _vehicleService.downloadVehiclePass(vehicleId, vehicleNumber);
+      
+      if (!mounted) return;
+      Navigator.of(context).pop(); // Close loading dialog
+
+      final fileName = filePath.split(RegExp(r'[\\/]')).last;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Vehicle pass downloaded: $fileName'),
+          action: SnackBarAction(
+            label: 'OK',
+            onPressed: () {},
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      Navigator.of(context).pop(); // Close loading dialog if still open
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to download vehicle pass: ${e.toString()}'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
+
 }
 
 class _VehicleCard extends StatelessWidget {
@@ -694,15 +738,19 @@ class _VehicleCard extends StatelessWidget {
   final VoidCallback onView;
   final VoidCallback? onQr;
   final VoidCallback? onDownload;
+  final VoidCallback? onDownloadPass;
   final VoidCallback? onDelete;
   final bool canShowQr;
+  final bool isApproved;
 
   const _VehicleCard({
     required this.vehicle,
     required this.onView,
     required this.canShowQr,
+    required this.isApproved,
     this.onQr,
     this.onDownload,
+    this.onDownloadPass,
     this.onDelete,
   });
 
@@ -712,7 +760,6 @@ class _VehicleCard extends StatelessWidget {
     final owner = vehicle['vehicle_registered_on_owner_name'] ?? '—';
     final driver = vehicle['vehicle_driver_name'] ?? '—';
     final status = (vehicle['vehicle_notification_status'] ?? 'Awaiting Approval').toString();
-    final blacklistStatus = vehicle['vehicle_blacklist_status']?.toString();
     final vehicleType = vehicle['vehicle_category'] ?? vehicle['vehicle_type'] ?? 'N/A';
     final aadhaar = vehicle['aadhaar_number'] ?? '—';
     final rcExpiry = _formatDate(vehicle['vehicle_rc_valid_upto']);
@@ -727,20 +774,9 @@ class _VehicleCard extends StatelessWidget {
             style: Theme.of(context).textTheme.titleMedium,
           ),
           const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              Chip(
-                label: Text(status),
-                backgroundColor: _statusColor(status),
-              ),
-              if (blacklistStatus != null && blacklistStatus.isNotEmpty)
-                Chip(
-                  label: Text(blacklistStatus),
-                  backgroundColor: _statusColor(blacklistStatus),
-                ),
-            ],
+          Chip(
+            label: Text(status),
+            backgroundColor: _statusColor(status),
           ),
           const SizedBox(height: 16),
           _InfoRow(
@@ -824,6 +860,22 @@ class _VehicleCard extends StatelessWidget {
               ],
             ],
           ),
+          if (isApproved && onDownloadPass != null) ...[
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              height: 44,
+              child: FilledButton.icon(
+                onPressed: onDownloadPass,
+                icon: const Icon(Icons.description),
+                label: const Text(
+                  'Download Pass',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );

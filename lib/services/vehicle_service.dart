@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
 import '../config/api_config.dart';
 import 'auth_headers.dart';
 import 'auth_service.dart';
@@ -227,6 +228,77 @@ class VehicleService {
       throw Exception('Failed to update vehicle active status: ${response.statusCode}');
     } catch (e) {
       throw Exception('Error updating vehicle active status: $e');
+    }
+  }
+
+  Future<String> downloadVehiclePass(String vehicleId, String vehicleNumber) async {
+    try {
+      final response = await http.get(
+        Uri.parse(ApiConfig.vehicleGeneratePass(vehicleId)),
+        headers: await AuthHeaders.jsonHeaders(),
+      );
+
+      if (response.statusCode == 200) {
+        Directory downloadsDir;
+        
+        if (Platform.isAndroid) {
+          // For Android, save to public Downloads folder
+          final externalDir = await getExternalStorageDirectory();
+          if (externalDir != null) {
+            // Navigate to the public Downloads folder
+            // Path structure: /storage/emulated/0/Download
+            final parts = externalDir.path.split('/');
+            final rootIndex = parts.indexWhere((part) => part == 'Android');
+            if (rootIndex > 0) {
+              final rootPath = parts.sublist(0, rootIndex).join('/');
+              downloadsDir = Directory('$rootPath/Download');
+            } else {
+              // Fallback: try common Android Downloads path
+              downloadsDir = Directory('/storage/emulated/0/Download');
+            }
+          } else {
+            // Ultimate fallback
+            downloadsDir = Directory('/storage/emulated/0/Download');
+          }
+          
+          // Create directory if it doesn't exist
+          if (!await downloadsDir.exists()) {
+            await downloadsDir.create(recursive: true);
+          }
+        } else if (Platform.isIOS) {
+          // For iOS, save to app's documents (accessible via Files app)
+          final dir = await getApplicationDocumentsDirectory();
+          downloadsDir = Directory('${dir.path}/Downloads');
+          if (!await downloadsDir.exists()) {
+            await downloadsDir.create(recursive: true);
+          }
+        } else {
+          // Windows/Desktop: Use app documents
+          final dir = await getApplicationDocumentsDirectory();
+          downloadsDir = Directory('${dir.path}/Downloads');
+          if (!await downloadsDir.exists()) {
+            await downloadsDir.create(recursive: true);
+          }
+        }
+
+        // Create a safe filename
+        final safeVehicleNumber = vehicleNumber.replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_');
+        final fileName = '${safeVehicleNumber}_vehicle_pass.pdf';
+        final filePath = '${downloadsDir.path}/$fileName';
+
+        // Save the PDF file
+        final file = File(filePath);
+        await file.writeAsBytes(response.bodyBytes);
+
+        return filePath;
+      } else if (response.statusCode == 401) {
+        await _handleUnauthorized();
+        throw Exception('Session expired. Please login again.');
+      } else {
+        throw Exception('Failed to download vehicle pass: ${response.statusCode}');
+      }
+    } catch (e) {
+      throw Exception('Error downloading vehicle pass: $e');
     }
   }
 

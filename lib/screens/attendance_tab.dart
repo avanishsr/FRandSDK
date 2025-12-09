@@ -157,20 +157,11 @@ class _AttendanceTabState extends AttendanceTabState {
 
   Color _getDayColor(DateTime day) {
     final events = _getEventsForDay(day);
+    // Only two states:
+    // - Present (any attendance data)  -> Green
+    // - No data                        -> Grey
     if (events.isEmpty) return Colors.grey;
-    
-    // Check if has both in and out time
-    bool hasIn = false;
-    bool hasOut = false;
-    
-    for (var event in events) {
-      if (event['in_time'] != null) hasIn = true;
-      if (event['out_time'] != null) hasOut = true;
-    }
-    
-    if (hasIn && hasOut) return Colors.green;
-    if (hasIn || hasOut) return Colors.orange;
-    return Colors.red;
+    return Colors.green;
   }
 
   @override
@@ -265,17 +256,21 @@ class _AttendanceTabState extends AttendanceTabState {
           HomeCard(
             title: 'Attendance Calendar',
             child: Column(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                TableCalendar<Map<String, dynamic>>(
-                  firstDay: DateTime.utc(2020, 1, 1),
-                  lastDay: DateTime.utc(2030, 12, 31),
-                  focusedDay: _focusedDay,
-                  selectedDayPredicate: (day) => isSameDay(_selectedDay, day),
-                  calendarFormat: _calendarFormat,
-                  eventLoader: _getEventsForDay,
-                  startingDayOfWeek: StartingDayOfWeek.monday,
+                SizedBox(
+                  height: 400, // Set explicit height to ensure all weeks are visible
+                  child: TableCalendar<Map<String, dynamic>>(
+                    firstDay: DateTime.utc(2020, 1, 1),
+                    lastDay: DateTime.utc(2030, 12, 31),
+                    focusedDay: _focusedDay,
+                    selectedDayPredicate: (day) => isSameDay(_selectedDay, day),
+                    calendarFormat: _calendarFormat,
+                    eventLoader: _getEventsForDay,
+                    startingDayOfWeek: StartingDayOfWeek.monday,
+                    sixWeekMonthsEnforced: true, // Always show 6 weeks to ensure all days are visible
                   calendarStyle: CalendarStyle(
-                    outsideDaysVisible: false,
+                    outsideDaysVisible: true, // Show days from adjacent months to complete the grid
                     todayDecoration: BoxDecoration(
                       color: Colors.blue.withOpacity(0.5),
                       shape: BoxShape.circle,
@@ -292,54 +287,27 @@ class _AttendanceTabState extends AttendanceTabState {
                     markerSize: 6,
                     markerMargin: const EdgeInsets.symmetric(horizontal: 0.5),
                   ),
-                  headerStyle: HeaderStyle(
-                    formatButtonVisible: true,
-                    titleCentered: true,
-                    formatButtonShowsNext: false,
-                    formatButtonDecoration: BoxDecoration(
-                      color: Theme.of(context).colorScheme.primaryContainer,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    formatButtonTextStyle: TextStyle(
-                      color: Theme.of(context).colorScheme.onPrimaryContainer,
-                    ),
-                  ),
-                  onDaySelected: (selectedDay, focusedDay) {
-                    setState(() {
-                      _selectedDay = selectedDay;
-                      _focusedDay = focusedDay;
-                      _updateSelectedDayEvents();
-                    });
-                  },
-                  onFormatChanged: (format) {
-                    setState(() => _calendarFormat = format);
-                  },
-                  onPageChanged: (focusedDay) {
-                    setState(() {
-                      _focusedDay = focusedDay;
-                      _isLoading = true; // Show loader when changing month
-                    });
-                    // Load data for new month when page changes
-                    _loadAttendanceData();
-                  },
                   calendarBuilders: CalendarBuilders(
                     defaultBuilder: (context, date, events) {
                       final color = _getDayColor(date);
+                      final isCurrentMonth = date.month == _focusedDay.month;
                       return Container(
                         margin: const EdgeInsets.all(4),
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
-                          color: color.withOpacity(0.2),
+                          color: isCurrentMonth 
+                              ? color.withOpacity(0.2)
+                              : Colors.transparent,
                           border: Border.all(
-                            color: color,
-                            width: 1.5,
+                            color: isCurrentMonth ? color : Colors.grey.withOpacity(0.3),
+                            width: isCurrentMonth ? 1.5 : 1,
                           ),
                         ),
                         child: Center(
                           child: Text(
                             '${date.day}',
                             style: TextStyle(
-                              color: color,
+                              color: isCurrentMonth ? color : Colors.grey.withOpacity(0.5),
                               fontWeight: FontWeight.bold,
                             ),
                           ),
@@ -347,11 +315,12 @@ class _AttendanceTabState extends AttendanceTabState {
                       );
                     },
                     todayBuilder: (context, date, events) {
+                      final isCurrentMonth = date.month == _focusedDay.month;
                       return Container(
                         margin: const EdgeInsets.all(4),
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
-                          color: Colors.blue.withOpacity(0.3),
+                          color: Colors.blue.withOpacity(isCurrentMonth ? 0.3 : 0.1),
                           border: Border.all(
                             color: Colors.blue,
                             width: 2,
@@ -360,8 +329,8 @@ class _AttendanceTabState extends AttendanceTabState {
                         child: Center(
                           child: Text(
                             '${date.day}',
-                            style: const TextStyle(
-                              color: Colors.blue,
+                            style: TextStyle(
+                              color: isCurrentMonth ? Colors.blue : Colors.grey.withOpacity(0.5),
                               fontWeight: FontWeight.bold,
                             ),
                           ),
@@ -369,11 +338,14 @@ class _AttendanceTabState extends AttendanceTabState {
                       );
                     },
                     selectedBuilder: (context, date, events) {
+                      final isCurrentMonth = date.month == _focusedDay.month;
                       return Container(
                         margin: const EdgeInsets.all(4),
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
-                          color: Theme.of(context).colorScheme.primary,
+                          color: isCurrentMonth 
+                              ? Theme.of(context).colorScheme.primary
+                              : Theme.of(context).colorScheme.primary.withOpacity(0.5),
                           border: Border.all(
                             color: _getDayColor(date),
                             width: 2,
@@ -390,17 +362,59 @@ class _AttendanceTabState extends AttendanceTabState {
                         ),
                       );
                     },
+                    outsideBuilder: (context, date, events) {
+                      // Style for days outside current month
+                      return Container(
+                        margin: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Colors.transparent,
+                          border: Border.all(
+                            color: Colors.grey.withOpacity(0.2),
+                            width: 1,
+                          ),
+                        ),
+                        child: Center(
+                          child: Text(
+                            '${date.day}',
+                            style: TextStyle(
+                              color: Colors.grey.withOpacity(0.4),
+                              fontWeight: FontWeight.normal,
+                            ),
+                          ),
+                        ),
+                      );
+                    },
                   ),
-              ),
+                  headerStyle: HeaderStyle(
+                    formatButtonVisible: false, // Hide format button - only show month view
+                    titleCentered: true,
+                  ),
+                  onDaySelected: (selectedDay, focusedDay) {
+                    setState(() {
+                      _selectedDay = selectedDay;
+                      _focusedDay = focusedDay;
+                      _updateSelectedDayEvents();
+                    });
+                  },
+                  onPageChanged: (focusedDay) {
+                    setState(() {
+                      _focusedDay = focusedDay;
+                      _isLoading = true; // Show loader when changing month
+                    });
+                    // Load data for new month when page changes
+                    _loadAttendanceData();
+                  },
+                  ),
+                ),
               const SizedBox(height: 16),
-                // Legend
+                // Legend (only Present / No Data)
                 Wrap(
                   spacing: 16,
                   runSpacing: 8,
                   alignment: WrapAlignment.center,
                   children: const [
-                    _LegendDot(color: Colors.green, label: 'Full Day'),
-                    _LegendDot(color: Colors.orange, label: 'Partial'),
+                    _LegendDot(color: Colors.green, label: 'Present'),
                     _LegendDot(color: Colors.grey, label: 'No Data'),
                   ],
                 ),
@@ -434,15 +448,16 @@ class _AttendanceTabState extends AttendanceTabState {
                   )
                 : Column(
                     children: _selectedDayEvents.map((event) {
-                      final hasBoth = event['in_time'] != null && event['out_time'] != null;
+                      // Any attendance on the day is treated as Present (green)
+                      const Color presentColor = Colors.green;
                       return Container(
                         margin: const EdgeInsets.only(bottom: 12),
                         padding: const EdgeInsets.all(16),
                         decoration: BoxDecoration(
-                          color: (hasBoth ? Colors.green : Colors.orange).withOpacity(0.1),
+                          color: presentColor.withOpacity(0.1),
                           borderRadius: BorderRadius.circular(12),
                           border: Border.all(
-                            color: (hasBoth ? Colors.green : Colors.orange).withOpacity(0.3),
+                            color: presentColor.withOpacity(0.3),
                           ),
                         ),
                         child: Row(
@@ -450,12 +465,12 @@ class _AttendanceTabState extends AttendanceTabState {
                             Container(
                               padding: const EdgeInsets.all(12),
                               decoration: BoxDecoration(
-                                color: (hasBoth ? Colors.green : Colors.orange).withOpacity(0.2),
+                                color: presentColor.withOpacity(0.2),
                                 borderRadius: BorderRadius.circular(10),
                               ),
                               child: Icon(
-                                hasBoth ? Icons.check_circle : Icons.access_time,
-                                color: hasBoth ? Colors.green : Colors.orange,
+                                Icons.check_circle,
+                                color: presentColor,
                                 size: 24,
                               ),
                             ),
@@ -486,7 +501,7 @@ class _AttendanceTabState extends AttendanceTabState {
                                     const SizedBox(height: 4),
                                     Row(
                                       children: [
-                                        const Icon(Icons.logout, size: 16, color: Colors.orange),
+                                        const Icon(Icons.logout, size: 16, color: Colors.green),
                                         const SizedBox(width: 8),
                                         Text(
                                           'Check-out: ${_formatTime(event['out_time'])}',

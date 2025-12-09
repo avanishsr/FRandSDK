@@ -4,8 +4,8 @@ import 'screens/attendance_tab.dart';
 import 'screens/profile_tab.dart';
 import 'screens/vehicle_tab.dart';
 import 'screens/visitors_tab.dart';
+import 'screens/notifications_tab.dart';
 import 'services/auth_service.dart';
-import 'services/notifications_service.dart';
 import 'main.dart';
 
 class AppShell extends StatefulWidget {
@@ -23,7 +23,7 @@ class _AppShellState extends State<AppShell> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('CLMS Mobile'),
+        title: const Text('FR Secure'),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),
           onPressed: () => Navigator.of(context).maybePop(),
@@ -31,7 +31,13 @@ class _AppShellState extends State<AppShell> {
         actions: [
           IconButton(
             icon: const Icon(Icons.notifications_outlined),
-            onPressed: () => _showNotifications(context),
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => const NotificationsTab(),
+                ),
+              );
+            },
             tooltip: 'Notifications',
           ),
           PopupMenuButton<String>(
@@ -88,173 +94,6 @@ class _AppShellState extends State<AppShell> {
         ],
       ),
     );
-  }
-
-  Future<void> _showNotifications(BuildContext context) async {
-    final notificationsService = NotificationsService();
-    List<Map<String, dynamic>> notifications = [];
-    bool isLoading = true;
-
-    try {
-      notifications = await notificationsService.getNotificationsList();
-    } catch (e) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error loading notifications: ${e.toString()}')),
-        );
-      }
-    } finally {
-      isLoading = false;
-    }
-
-    if (!context.mounted) return;
-
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      builder: (ctx) => DraggableScrollableSheet(
-        initialChildSize: 0.7,
-        minChildSize: 0.5,
-        maxChildSize: 0.95,
-        expand: false,
-        builder: (_, controller) => Container(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Notifications',
-                      style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                            fontWeight: FontWeight.bold,
-                          ),
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.close),
-                    onPressed: () => Navigator.of(ctx).pop(),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              Expanded(
-                child: isLoading
-                    ? const Center(child: CircularProgressIndicator())
-                    : notifications.isEmpty
-                        ? Center(
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                const Icon(Icons.notifications_none, size: 64, color: Colors.grey),
-                                const SizedBox(height: 16),
-                                Text(
-                                  'No notifications',
-                                  style: Theme.of(context).textTheme.titleMedium,
-                                ),
-                              ],
-                            ),
-                          )
-                        : ListView(
-                            controller: controller,
-                            children: notifications.asMap().entries.map((entry) {
-                              final notification = entry.value;
-                              final title = notification['title'] ??
-                                  notification['message'] ??
-                                  notification['action'] ??
-                                  'Notification';
-                              final body = notification['body'] ??
-                                  notification['description'] ??
-                                  notification['details'] ??
-                                  'No description';
-                              final timestamp = notification['timestamp'] ??
-                                  notification['created_at'] ??
-                                  notification['date'];
-
-                              return Card(
-                                margin: const EdgeInsets.only(bottom: 8),
-                                child: ListTile(
-                                  leading: CircleAvatar(
-                                    backgroundColor: _getNotificationColor(notification).withOpacity(0.2),
-                                    child: Icon(
-                                      _getNotificationIcon(notification),
-                                      color: _getNotificationColor(notification),
-                                    ),
-                                  ),
-                                  title: Text(
-                                    title.toString(),
-                                    style: const TextStyle(fontWeight: FontWeight.bold),
-                                  ),
-                                  subtitle: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      const SizedBox(height: 4),
-                                      Text(body.toString()),
-                                      if (timestamp != null) ...[
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          _formatTimestamp(timestamp),
-                                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                                color: Theme.of(context).colorScheme.onSurfaceVariant,
-                                              ),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                  isThreeLine: true,
-                                ),
-                              );
-                            }).toList(),
-                          ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  IconData _getNotificationIcon(Map<String, dynamic> notification) {
-    final type = (notification['type'] ?? notification['category'] ?? '').toString().toLowerCase();
-    if (type.contains('attendance')) return Icons.calendar_today;
-    if (type.contains('vehicle')) return Icons.directions_car;
-    if (type.contains('system')) return Icons.settings;
-    if (type.contains('error')) return Icons.error;
-    return Icons.notifications;
-  }
-
-  Color _getNotificationColor(Map<String, dynamic> notification) {
-    final type = (notification['type'] ?? notification['category'] ?? '').toString().toLowerCase();
-    if (type.contains('attendance')) return Colors.green;
-    if (type.contains('vehicle')) return Colors.blue;
-    if (type.contains('system')) return Colors.orange;
-    if (type.contains('error')) return Colors.red;
-    return Colors.grey;
-  }
-
-  String _formatTimestamp(dynamic timestamp) {
-    if (timestamp == null) return '';
-    try {
-      final date = DateTime.parse(timestamp.toString());
-      final now = DateTime.now();
-      final difference = now.difference(date);
-
-      if (difference.inDays == 0) {
-        if (difference.inHours == 0) {
-          return '${difference.inMinutes} minutes ago';
-        }
-        return '${difference.inHours} hours ago';
-      } else if (difference.inDays == 1) {
-        return 'Yesterday';
-      } else if (difference.inDays < 7) {
-        return '${difference.inDays} days ago';
-      } else {
-        return '${date.day}/${date.month}/${date.year}';
-      }
-    } catch (e) {
-      return timestamp.toString();
-    }
   }
 
   Future<void> _handleLogout(BuildContext context) async {

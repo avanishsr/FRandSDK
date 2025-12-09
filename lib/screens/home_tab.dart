@@ -3,6 +3,7 @@ import '../services/employee_service.dart';
 import '../services/attendance_service.dart';
 import '../services/notifications_service.dart';
 import '../services/aadhaar_service.dart';
+import '../services/auth_service.dart';
 import '../utils/date_utils.dart' as DateUtil;
 
 class HomeCard extends StatelessWidget {
@@ -66,48 +67,14 @@ class _HomeTabState extends State<HomeTab> {
     try {
       setState(() => _isLoading = true);
 
-      // Fetch last updated employee
-      final employeeList = await _employeeService.getEmployeeList();
-      if (employeeList.isNotEmpty) {
-        // Sort by updated_at to get the most recently updated employee
-        employeeList.sort((a, b) {
-          final aUpdated = a['updated_at'];
-          final bUpdated = b['updated_at'];
-          if (aUpdated == null && bUpdated == null) return 0;
-          if (aUpdated == null) return 1;
-          if (bUpdated == null) return -1;
-          try {
-            final aDate = DateTime.parse(aUpdated.toString());
-            final bDate = DateTime.parse(bUpdated.toString());
-            return bDate.compareTo(aDate); // Descending order (newest first)
-          } catch (e) {
-            return 0;
-          }
-        });
-        final lastUpdatedEmployee = employeeList.first;
-        final employeeId = lastUpdatedEmployee['_id'] ?? lastUpdatedEmployee['employee_id'];
-        
-        if (employeeId != null) {
-          final employeeDetails = await _employeeService.getEmployeeDetails(employeeId.toString());
-          
-          // Get department name
-          String? deptName;
-          if (employeeDetails['department_id'] != null) {
-            try {
-              deptName = await _employeeService.getDepartmentName(employeeDetails['department_id'].toString());
-            } catch (e) {
-              // If department lookup fails, continue without department name
-              deptName = null;
-            }
-          }
+      // Get current user's employee ID directly from auth (like profile tab does)
+      final authService = AuthService();
+      final userData = await authService.getUserData();
+      final userReferenceId = userData?['user_reference_id']?.toString() ??
+          userData?['userReferenceId']?.toString() ??
+          userData?['userEmpId']?.toString();
 
-          setState(() {
-            _employeeData = employeeDetails;
-            _departmentName = deptName;
-          });
-        }
-      } else {
-        // If no employees found, set loading to false and show message
+      if (userReferenceId == null || userReferenceId.isEmpty) {
         setState(() {
           _isLoading = false;
           _employeeData = null;
@@ -115,47 +82,53 @@ class _HomeTabState extends State<HomeTab> {
         });
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('No employee data found. Please contact administrator.')),
+            const SnackBar(content: Text('No employee ID found for current user')),
           );
         }
         return;
       }
 
-      // Fetch today's attendance for current employee
-      try {
-        final employeeId = _employeeData?['employee_id'] ?? _employeeData?['_id']?.toString();
-        final todayAttendance = await _attendanceService.getTodayAttendance(
-          employeeId: employeeId?.toString(),
-        );
-        setState(() => _todayAttendance = todayAttendance);
-      } catch (e) {
-        // If endpoint doesn't exist yet, set to null
-        setState(() => _todayAttendance = null);
+      // Fetch employee details first (needed for department lookup)
+      final employeeDetails = await _employeeService.getEmployeeDetails(userReferenceId);
+      final employeeId = employeeDetails['employee_id']?.toString() ?? userReferenceId;
+      
+      // Get department name if available
+      String? deptName;
+      if (employeeDetails['department_id'] != null) {
+        try {
+          deptName = await _employeeService.getDepartmentName(employeeDetails['department_id'].toString());
+        } catch (e) {
+          // If department lookup fails, continue without department name
+          deptName = null;
+        }
       }
 
-      // Fetch month summary for current employee
-      try {
-        final employeeId = _employeeData?['employee_id'] ?? _employeeData?['_id']?.toString();
-        final monthSummary = await _attendanceService.getMonthSummary(
-          null,
-          employeeId?.toString(),
-        );
-        setState(() => _monthSummary = monthSummary);
-      } catch (e) {
-        // If endpoint doesn't exist yet, set to null
-        setState(() => _monthSummary = null);
-      }
+      // Fetch remaining data in parallel for better performance
+      final results = await Future.wait([
+        // Today's attendance
+        _attendanceService.getTodayAttendance(employeeId: employeeId).catchError((_) => <String, dynamic>{}),
+        // Month summary
+        _attendanceService.getMonthSummary(null, employeeId).catchError((_) => <String, dynamic>{}),
+        // Notifications count
+        _notificationsService.getNotificationsCount().catchError((_) => {'unread_count': 0}),
+      ]);
 
-      // Fetch notifications count
-      try {
-        final notificationsCount = await _notificationsService.getNotificationsCount();
-        setState(() => _unreadNotifications = notificationsCount['unread_count'] ?? 0);
-      } catch (e) {
-        // If endpoint doesn't exist yet, set to 0
-        setState(() => _unreadNotifications = 0);
-      }
+      final todayAttendanceResult = results[0] as Map<String, dynamic>;
+      final monthSummaryResult = results[1] as Map<String, dynamic>;
+      final notificationsCount = results[2] as Map<String, dynamic>;
+      
+      // Convert empty maps to null for optional data
+      final todayAttendance = todayAttendanceResult.isEmpty ? null : todayAttendanceResult;
+      final monthSummary = monthSummaryResult.isEmpty ? null : monthSummaryResult;
 
-      setState(() => _isLoading = false);
+      setState(() {
+        _employeeData = employeeDetails;
+        _departmentName = deptName;
+        _todayAttendance = todayAttendance;
+        _monthSummary = monthSummary;
+        _unreadNotifications = notificationsCount['unread_count'] ?? 0;
+        _isLoading = false;
+      });
     } catch (e) {
       setState(() {
         _isLoading = false;
@@ -497,9 +470,8 @@ class _HomeTabState extends State<HomeTab> {
                         ),
                       ),
                     ElevatedButton.icon(
-                      onPressed: (hasAttendance && checkInTime != null && checkOutTime != null) 
-                          ? null 
-                          : _markAttendance,
+                      // Temporarily disabled until check-in/check-out logic is finalized
+                      onPressed: null,
                       icon: Icon(_getAttendanceButtonIcon()),
                       label: Text(_getAttendanceButtonLabel()),
                       style: ElevatedButton.styleFrom(

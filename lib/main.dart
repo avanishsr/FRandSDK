@@ -241,66 +241,29 @@ class _LoginPageState extends State<LoginPage> {
                                 textAlign: TextAlign.center,
                               ),
                               const SizedBox(height: 24),
-                              // Role Selection
+                              // Fixed role: Employee (no dropdown / no change)
                               Text(
-                                'I am a',
+                                'Role',
                                 style: Theme.of(context).textTheme.labelLarge?.copyWith(
                                       fontWeight: FontWeight.w500,
                                     ),
                               ),
                               const SizedBox(height: 8),
-                              DropdownButtonFormField<String>(
-                                value: _selectedRole,
-                                items: const [
-                                  DropdownMenuItem(
-                                    value: 'Employee',
-                                    child: Row(
-                                      children: [
-                                        Icon(Icons.person_outline, size: 20),
-                                        SizedBox(width: 8),
-                                        Text('Employee'),
-                                      ],
-                                    ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                                decoration: BoxDecoration(
+                                  color: Theme.of(context).colorScheme.surfaceVariant.withOpacity(0.3),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: Theme.of(context).colorScheme.outline.withOpacity(0.3),
                                   ),
-                                  DropdownMenuItem(
-                                    value: 'Contractor',
-                                    child: Row(
-                                      children: [
-                                        Icon(Icons.business_outlined, size: 20),
-                                        SizedBox(width: 8),
-                                        Text('Contractor'),
-                                      ],
-                                    ),
-                                  ),
-                                  DropdownMenuItem(
-                                    value: 'Contract Labour',
-                                    child: Row(
-                                      children: [
-                                        Icon(Icons.work_outline, size: 20),
-                                        SizedBox(width: 8),
-                                        Text('Contract Labour'),
-                                      ],
-                                    ),
-                                  ),
-                                  DropdownMenuItem(
-                                    value: 'Visitor',
-                                    child: Row(
-                                      children: [
-                                        Icon(Icons.person_pin_outlined, size: 20),
-                                        SizedBox(width: 8),
-                                        Text('Visitor'),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                                onChanged: (v) => setState(() => _selectedRole = v ?? 'Employee'),
-                                decoration: InputDecoration(
-                                  prefixIcon: const Icon(Icons.work_outline),
-                                  border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(12),
-                                  ),
-                                  filled: true,
-                                  fillColor: Theme.of(context).colorScheme.surfaceVariant.withOpacity(0.3),
+                                ),
+                                child: Row(
+                                  children: const [
+                                    Icon(Icons.person_outline, size: 20),
+                                    SizedBox(width: 8),
+                                    Text('Employee'),
+                                  ],
                                 ),
                               ),
                               const SizedBox(height: 16),

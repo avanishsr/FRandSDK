@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:socket_io_client/socket_io_client.dart' as IO;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'home_tab.dart';
 import '../config/api_config.dart';
@@ -28,8 +29,12 @@ class _NotificationsTabState extends State<NotificationsTab> {
   @override
   void initState() {
     super.initState();
-    _loadNotifications();
-    _connectRealtimeFeed();
+    _initData();
+  }
+
+  Future<void> _initData() async {
+    await _loadNotifications();
+    await _connectRealtimeFeed();
   }
 
   @override
@@ -40,6 +45,7 @@ class _NotificationsTabState extends State<NotificationsTab> {
   }
 
   Future<void> _loadNotifications() async {
+    if (!mounted) return;
     setState(() {
       _isLoading = true;
       _errorMessage = null;
@@ -47,11 +53,13 @@ class _NotificationsTabState extends State<NotificationsTab> {
 
     try {
       final notifications = await _notificationsService.getNotificationsList();
+      if (!mounted) return;
       setState(() {
         _notifications = notifications;
         _isLoading = false;
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _isLoading = false;
         _errorMessage = 'Error loading notifications: ${e.toString()}';
@@ -59,41 +67,68 @@ class _NotificationsTabState extends State<NotificationsTab> {
     }
   }
 
-  void _connectRealtimeFeed() {
+  Future<void> _connectRealtimeFeed() async {
     final socketUrl = ApiConfig.socketBaseUrl;
     try {
       _socket?.dispose();
-      _socket = IO.io(
-        socketUrl,
-        IO.OptionBuilder()
-            .setTransports(['websocket'])
-            .disableAutoConnect()
-            .enableReconnection()
-            .setReconnectionAttempts(5)
-            .setReconnectionDelay(2000)
-            .setTimeout(5000)
-            .build(),
-      );
+      
+      // Get auth token for socket connection (if needed by backend)
+      final prefs = await SharedPreferences.getInstance();
+      final token = prefs.getString('auth_token');
+      
+      // Build socket options with optional auth
+      final options = IO.OptionBuilder()
+          .setTransports(['websocket'])
+          .disableAutoConnect()
+          .enableReconnection()
+          .setReconnectionAttempts(5)
+          .setReconnectionDelay(2000)
+          .setTimeout(5000);
+      
+      // Add auth token as query parameter if available
+      // Some Socket.IO servers accept auth via query params
+      if (token != null && token.isNotEmpty) {
+        options.setExtraHeaders({'Authorization': 'Bearer $token'});
+      }
+      
+      _socket = IO.io(socketUrl, options.build());
 
       _socket!
         ..onConnect((_) {
           if (kDebugMode) {
-            debugPrint('[Notifications] Connected to realtime feed');
+            debugPrint('[Notifications] ✅ Connected to realtime feed at $socketUrl');
           }
-          if (!mounted) return;
-          setState(() => _isRealtimeConnected = true);
+          if (mounted) {
+            setState(() => _isRealtimeConnected = true);
+          }
         })
         ..onDisconnect((_) {
           if (kDebugMode) {
-            debugPrint('[Notifications] Disconnected from realtime feed');
+            debugPrint('[Notifications] ❌ Disconnected from realtime feed');
           }
-          if (!mounted) return;
-          setState(() => _isRealtimeConnected = false);
+          if (mounted) {
+            setState(() => _isRealtimeConnected = false);
+          }
+          // Schedule reconnect on disconnect
+          _scheduleReconnect();
         })
         ..onError((data) {
           if (kDebugMode) {
-            debugPrint('[Notifications] Socket error: $data');
+            debugPrint('[Notifications] ⚠️ Socket error: $data');
           }
+          if (mounted) {
+            setState(() => _isRealtimeConnected = false);
+          }
+          _scheduleReconnect();
+        })
+        ..onConnectError((data) {
+          if (kDebugMode) {
+            debugPrint('[Notifications] ⚠️ Connection error: $data');
+          }
+          if (mounted) {
+            setState(() => _isRealtimeConnected = false);
+          }
+          _scheduleReconnect();
         })
         ..on('authorized_recognition',
             (data) => _handleRealtimeNotification(data, channel: 'authorized'))
@@ -107,7 +142,10 @@ class _NotificationsTabState extends State<NotificationsTab> {
         ..connect();
     } catch (e) {
       if (kDebugMode) {
-        debugPrint('[Notifications] Failed to connect socket: $e');
+        debugPrint('[Notifications] ❌ Failed to connect socket: $e');
+      }
+      if (mounted) {
+        setState(() => _isRealtimeConnected = false);
       }
       _scheduleReconnect();
     }
@@ -127,6 +165,16 @@ class _NotificationsTabState extends State<NotificationsTab> {
   }) {
     final normalized = _normalizeRealtimePayload(payload, channel: channel);
     if (normalized == null) return;
+
+    // Backend already filters notifications by user permissions
+    // We can optionally filter by subject_name if needed for employee-specific notifications
+    // For now, show all notifications that the backend sends
+    
+    if (kDebugMode) {
+      final details = normalized['details'];
+      final subjectName = details?['subject_name']?.toString() ?? 'Unknown';
+      debugPrint('[Notifications] Realtime event received: channel=$channel, subject=$subjectName');
+    }
 
     if (!mounted) return;
     setState(() {
@@ -157,8 +205,20 @@ class _NotificationsTabState extends State<NotificationsTab> {
     final subject = data['subject_name']?.toString().trim();
     final reason = data['reason']?.toString().trim();
     final camera = data['camera_name']?.toString().trim();
-    final timestamp = data['create_date']?.toString() ??
-        DateTime.now().toIso8601String();
+    // Backend sends timestamp in 'en-IN' format, try to parse it, fallback to ISO
+    String timestampStr = data['create_date']?.toString() ?? 
+                         data['detected_at']?.toString() ??
+                         DateTime.now().toIso8601String();
+    // Try to parse the timestamp, if it fails use current time
+    String timestamp;
+    try {
+      // If it's already ISO format, use it as is
+      DateTime.parse(timestampStr);
+      timestamp = timestampStr;
+    } catch (e) {
+      // If parsing fails, convert to ISO format or use current time
+      timestamp = DateTime.now().toIso8601String();
+    }
 
     final bodyParts = <String>[];
     if (subject != null && subject.isNotEmpty) bodyParts.add(subject);
@@ -203,126 +263,238 @@ class _NotificationsTabState extends State<NotificationsTab> {
       );
     }
 
-    if (_notifications.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Icon(Icons.notifications_none, size: 64, color: Colors.grey),
-            const SizedBox(height: 16),
-            const Text('No notifications'),
-            const SizedBox(height: 8),
-            ElevatedButton.icon(
-              onPressed: _loadNotifications,
-              icon: const Icon(Icons.refresh),
-              label: const Text('Refresh'),
-            ),
-          ],
-        ),
-      );
-    }
-
     return RefreshIndicator(
       onRefresh: _loadNotifications,
       child: ListView(
-        padding: const EdgeInsets.all(12),
         children: [
-          if (!_isRealtimeConnected)
-            Card(
-              color: Colors.orange.withOpacity(0.15),
-              margin: const EdgeInsets.only(bottom: 12),
-              child: ListTile(
-                leading: const Icon(Icons.wifi_off, color: Colors.orange),
-                title: const Text('Realtime feed disconnected'),
-                subtitle: const Text('Pull to refresh or tap to retry connection'),
-                trailing: IconButton(
-                  icon: const Icon(Icons.refresh),
-                  onPressed: _connectRealtimeFeed,
+          // Enhanced Header with Gradient (matching home_tab style)
+          Container(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  Theme.of(context).colorScheme.primary,
+                  Theme.of(context).colorScheme.primaryContainer,
+                ],
+              ),
+            ),
+            child: SafeArea(
+              bottom: false,
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withOpacity(0.2),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.notifications,
+                        size: 32,
+                        color: Colors.white,
+                      ),
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Notifications',
+                            style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            _isRealtimeConnected 
+                                ? 'Live updates active' 
+                                : 'Realtime feed disconnected',
+                            style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                                  color: Colors.white70,
+                                ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (!_isRealtimeConnected)
+                      IconButton(
+                        icon: const Icon(Icons.refresh, color: Colors.white),
+                        onPressed: _connectRealtimeFeed,
+                        tooltip: 'Reconnect',
+                      ),
+                  ],
                 ),
               ),
             ),
-          // Summary Card
-          HomeCard(
-            title: 'Notifications',
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceAround,
-              children: [
-                _StatItem(
-                  label: 'Total',
-                  value: '${_notifications.length}',
-                  icon: Icons.notifications,
-                  color: Colors.blue,
-                ),
-                _StatItem(
-                  label: 'Unread',
-                  value: '${_notifications.length}',
-                  icon: Icons.mark_email_unread,
-                  color: Colors.orange,
-                ),
-              ],
-            ),
           ),
 
-          // Notifications List
-          ..._notifications.asMap().entries.map((entry) {
-            final index = entry.key;
-            final notification = entry.value;
-            
-            final title = notification['title'] ?? 
-                         notification['message'] ?? 
-                         notification['action'] ?? 
-                         'Notification ${index + 1}';
-            final body = notification['body'] ?? 
-                        notification['description'] ?? 
-                        notification['details'] ?? 
-                        'No description';
-            final timestamp = notification['timestamp'] ?? 
-                            notification['created_at'] ?? 
-                            notification['date'];
-
-            return Card(
-              margin: const EdgeInsets.symmetric(vertical: 6),
-              child: ListTile(
-                leading: CircleAvatar(
-                  backgroundColor: _getNotificationColor(notification).withOpacity(0.2),
-                  child: Icon(
-                    _getNotificationIcon(notification),
-                    color: _getNotificationColor(notification),
+          // Summary Card
+          if (_notifications.isNotEmpty)
+            HomeCard(
+              title: 'Summary',
+              child: Row(
+                children: [
+                  Expanded(
+                    child: _StatItem(
+                      label: 'Total',
+                      value: '${_notifications.length}',
+                      icon: Icons.notifications,
+                      color: Colors.blue,
+                    ),
                   ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: _StatItem(
+                      label: 'Unread',
+                      value: '${_notifications.length}',
+                      icon: Icons.mark_email_unread,
+                      color: Colors.orange,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+          // Notifications List
+          if (_notifications.isEmpty)
+            HomeCard(
+              title: 'Notifications',
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  children: [
+                    Icon(
+                      Icons.notifications_none,
+                      size: 64,
+                      color: Colors.grey.withOpacity(0.5),
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      'No notifications',
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                            color: Colors.grey,
+                          ),
+                    ),
+                  ],
                 ),
-                title: Text(
-                  title.toString(),
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
-                subtitle: Column(
+              ),
+            )
+          else
+            ..._notifications.asMap().entries.map((entry) {
+              final notification = entry.value;
+              
+              final title = notification['title'] ?? 
+                           notification['message'] ?? 
+                           notification['action'] ?? 
+                           'Notification';
+              final body = notification['body'] ?? 
+                          notification['description'] ?? 
+                          notification['details'] ?? 
+                          'No description';
+              final timestamp = notification['timestamp'] ?? 
+                              notification['created_at'] ?? 
+                              notification['date'];
+
+              return HomeCard(
+                title: title.toString(),
+                child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const SizedBox(height: 4),
-                    Text(body.toString()),
-                    if (timestamp != null) ...[
-                      const SizedBox(height: 4),
-                      Text(
-                        _formatTimestamp(timestamp),
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      margin: const EdgeInsets.only(bottom: 12),
+                      decoration: BoxDecoration(
+                        color: _getNotificationColor(notification).withOpacity(0.1),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: _getNotificationColor(notification).withOpacity(0.3),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(8),
+                            decoration: BoxDecoration(
+                              color: _getNotificationColor(notification).withOpacity(0.2),
+                              borderRadius: BorderRadius.circular(8),
                             ),
+                            child: Icon(
+                              _getNotificationIcon(notification),
+                              color: _getNotificationColor(notification),
+                              size: 20,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  body.toString(),
+                                  style: Theme.of(context).textTheme.bodyMedium,
+                                ),
+                                if (timestamp != null) ...[
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    _formatTimestamp(timestamp),
+                                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                                        ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (notification['details']?['in_time'] != null)
+                      Row(
+                        children: [
+                          const Icon(Icons.login, size: 16, color: Colors.green),
+                          const SizedBox(width: 8),
+                          Text(
+                            'Check-in: ${_formatTime(notification['details']?['in_time'])}',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ],
+                      ),
+                    if (notification['details']?['out_time'] != null) ...[
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          const Icon(Icons.logout, size: 16, color: Colors.orange),
+                          const SizedBox(width: 8),
+                          Text(
+                            'Check-out: ${_formatTime(notification['details']?['out_time'])}',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ],
                       ),
                     ],
                   ],
                 ),
-                trailing: IconButton(
-                  icon: const Icon(Icons.close),
-                  onPressed: () {
-                    // TODO: Mark as read or dismiss
-                  },
-                ),
-                isThreeLine: true,
-              ),
-            );
-          }).toList(),
+              );
+            }).toList(),
         ],
       ),
     );
+  }
+
+  String _formatTime(dynamic timeValue) {
+    if (timeValue == null) return 'N/A';
+    try {
+      final date = DateTime.parse(timeValue.toString());
+      return '${date.hour.toString().padLeft(2, '0')}:${date.minute.toString().padLeft(2, '0')}';
+    } catch (e) {
+      return timeValue.toString();
+    }
   }
 
   IconData _getNotificationIcon(Map<String, dynamic> notification) {

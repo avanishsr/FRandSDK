@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../config/api_config.dart';
@@ -348,5 +349,56 @@ class EmployeeService {
     }
 
     return 'Employee';
+  }
+
+  /// Update employee profile photo
+  Future<Map<String, dynamic>> updateEmployeeProfilePhoto(String employeeId, File photoFile) async {
+    try {
+      final request = http.MultipartRequest(
+        'PUT',
+        Uri.parse(ApiConfig.employeeProfileUpdate(employeeId)),
+      );
+      
+      final headers = await AuthHeaders.jsonHeaders();
+      headers.remove('Content-Type');
+      request.headers.addAll(headers);
+      
+      request.files.add(await http.MultipartFile.fromPath(
+        'employee_photo',
+        photoFile.path,
+      ));
+      
+      final streamedResponse = await request.send();
+      final response = await http.Response.fromStream(streamedResponse);
+      
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        if (data is Map && data['data'] != null) {
+          return Map<String, dynamic>.from(data['data']);
+        }
+        return Map<String, dynamic>.from(data);
+      } else if (response.statusCode == 401) {
+        await _handleUnauthorized();
+        throw Exception('Session expired. Please login again.');
+      } else {
+        String errorMessage = 'Failed to update profile photo: ${response.statusCode}';
+        try {
+          final errorBody = jsonDecode(response.body);
+          if (errorBody is Map) {
+            errorMessage = errorBody['message'] ??
+                errorBody['error'] ??
+                errorBody['errors']?.toString() ??
+                errorMessage;
+          }
+        } catch (_) {
+          if (response.body.isNotEmpty) {
+            errorMessage = '$errorMessage\n${response.body}';
+          }
+        }
+        throw Exception(errorMessage);
+      }
+    } catch (e) {
+      throw Exception('Error updating profile photo: $e');
+    }
   }
 }

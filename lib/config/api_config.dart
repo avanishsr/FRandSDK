@@ -1,11 +1,14 @@
 class ApiConfig {
   // Base URL for API endpoints
+  //static const String baseUrl ='https://backendrender-v0a9.onrender.com';
   // static const String baseUrl = 'https://caryn-nasial-valeria.ngrok-free.dev';
   static const String baseUrl = 'http://localhost:5000';
-  static const String socketBaseUrl = 'http://localhost:4000';
+  // Socket.IO runs on port 4001 (separate from main Express server on 5000)
+  //static const String socketBaseUrl = 'https://notificationrender.onrender.com:4001';
+  static const String socketBaseUrl = 'http://localhost:4001';
   
   // API endpoint paths
-  static const String apiAuth = '/api/auth';
+  static const String apiAuth = '/api/auth';  
   static const String apiUsers = '/api/users';
   static const String apiEmployee = '/api/employee';
   static const String apiVisitors = '/api/visitors';
@@ -81,6 +84,7 @@ class ApiConfig {
   static String visitorsCreateAppointment(String appointmentId) =>
       '$visitorsBaseUrl/createAppointment/$appointmentId';
   static String visitorsDelete(String id) => '$visitorsBaseUrl/delete/$id';
+  static String visitorsGeneratePass(String visitorId) => '$visitorsBaseUrl/generateVisitorPass/${Uri.encodeComponent(visitorId)}';
   
   // Vehicle endpoints
   static String vehicleCreate() => '$vehicleBaseUrl/create';
@@ -92,6 +96,7 @@ class ApiConfig {
   static String vehicleDelete(String id) => '$vehicleBaseUrl/delete/$id';
   static String vehicleUpdateStatus() => '$vehicleBaseUrl/update-status';
   static String vehicleUpdateActiveStatus() => '$vehicleBaseUrl/update-active-status';
+  static String vehicleGeneratePass(String vehicleId) => '$vehicleBaseUrl/generateVehiclePass/${Uri.encodeComponent(vehicleId)}';
   
   // Contract endpoints
   static String contractCreate() => '$contractBaseUrl/create';

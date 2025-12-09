@@ -1,7 +1,10 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'home_tab.dart';
 import '../services/employee_service.dart';
 import '../services/auth_service.dart';
+import '../config/api_config.dart';
 import '../main.dart';
 
 class ProfileTab extends StatefulWidget {
@@ -13,12 +16,15 @@ class ProfileTab extends StatefulWidget {
 
 class _ProfileTabState extends State<ProfileTab> {
   final EmployeeService _employeeService = EmployeeService();
+  final ImagePicker _imagePicker = ImagePicker();
   Map<String, dynamic>? _employeeData;
   bool _isLoading = true;
+  bool _isUpdatingPhoto = false;
   String? _errorMessage;
   String? _departmentName;
   String? _designationName;
   String? _locationName;
+  String? _profilePhotoUrl;
 
   @override
   void initState() {
@@ -66,11 +72,26 @@ class _ProfileTabState extends State<ProfileTab> {
         locName = await _employeeService.getLocationName(employeeDetails['employee_location_id'].toString());
       }
 
+      // Get profile photo URL
+      final photoUrl = employeeDetails['profile_photo_url'] ?? 
+                       employeeDetails['employee_photo_url'] ??
+                       employeeDetails['employee_photo'];
+      String? fullPhotoUrl;
+      if (photoUrl != null && photoUrl.toString().isNotEmpty) {
+        if (photoUrl.toString().startsWith('http')) {
+          fullPhotoUrl = photoUrl.toString();
+        } else {
+          // Construct full URL if it's just a filename
+          fullPhotoUrl = '${ApiConfig.baseUrl}/uploads/employee/$employeeId/$photoUrl';
+        }
+      }
+
       setState(() {
         _employeeData = employeeDetails;
         _departmentName = deptName;
         _designationName = desigName;
         _locationName = locName;
+        _profilePhotoUrl = fullPhotoUrl;
         _isLoading = false;
       });
     } catch (e) {
@@ -159,21 +180,49 @@ class _ProfileTabState extends State<ProfileTab> {
                 child: Column(
                   children: [
                     const SizedBox(height: 16),
-                    CircleAvatar(
-                      radius: 50,
-                      backgroundColor: Colors.white,
-                      child: CircleAvatar(
-                        radius: 48,
-                        backgroundColor: Theme.of(context).colorScheme.surface,
-                        child: Text(
-                          initials,
-                          style: TextStyle(
-                            fontSize: 32,
-                            fontWeight: FontWeight.bold,
-                            color: Theme.of(context).colorScheme.primary,
+                    Stack(
+                      children: [
+                        GestureDetector(
+                          onTap: _profilePhotoUrl != null ? () => _viewProfilePhoto() : null,
+                          child: CircleAvatar(
+                            radius: 50,
+                            backgroundColor: Colors.white,
+                            child: CircleAvatar(
+                              radius: 48,
+                              backgroundColor: Theme.of(context).colorScheme.surface,
+                              backgroundImage: _profilePhotoUrl != null
+                                  ? NetworkImage(_profilePhotoUrl!)
+                                  : null,
+                              child: _profilePhotoUrl == null
+                                  ? Text(
+                                      initials,
+                                      style: TextStyle(
+                                        fontSize: 32,
+                                        fontWeight: FontWeight.bold,
+                                        color: Theme.of(context).colorScheme.primary,
+                                      ),
+                                    )
+                                  : null,
+                            ),
                           ),
                         ),
-                      ),
+                        Positioned(
+                          bottom: 0,
+                          right: 0,
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: Theme.of(context).colorScheme.primary,
+                              shape: BoxShape.circle,
+                              border: Border.all(color: Colors.white, width: 2),
+                            ),
+                            child: IconButton(
+                              icon: const Icon(Icons.camera_alt, color: Colors.white, size: 20),
+                              onPressed: _isUpdatingPhoto ? null : _updateProfilePhoto,
+                              tooltip: 'Update Photo',
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 16),
                     Text(
@@ -380,6 +429,155 @@ class _ProfileTabState extends State<ProfileTab> {
       return (parts[0][0] + parts[1][0]).toUpperCase();
     }
     return name.substring(0, name.length > 2 ? 2 : name.length).toUpperCase();
+  }
+
+  Future<void> _viewProfilePhoto() async {
+    if (_profilePhotoUrl == null) return;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.transparent,
+        child: Stack(
+          children: [
+            Center(
+              child: InteractiveViewer(
+                minScale: 0.5,
+                maxScale: 4.0,
+                child: Image.network(
+                  _profilePhotoUrl!,
+                  fit: BoxFit.contain,
+                  errorBuilder: (context, error, stackTrace) {
+                    return const Center(
+                      child: Icon(Icons.error_outline, color: Colors.white, size: 64),
+                    );
+                  },
+                ),
+              ),
+            ),
+            Positioned(
+              top: 8,
+              right: 8,
+              child: IconButton(
+                icon: const Icon(Icons.close, color: Colors.white),
+                onPressed: () => Navigator.of(ctx).pop(),
+                style: IconButton.styleFrom(
+                  backgroundColor: Colors.black54,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _updateProfilePhoto() async {
+    try {
+      // Show image source selection
+      final ImageSource? source = await showModalBottomSheet<ImageSource>(
+        context: context,
+        builder: (ctx) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.camera_alt),
+                title: const Text('Take Photo'),
+                onTap: () => Navigator.of(ctx).pop(ImageSource.camera),
+              ),
+              ListTile(
+                leading: const Icon(Icons.photo_library),
+                title: const Text('Choose from Gallery'),
+                onTap: () => Navigator.of(ctx).pop(ImageSource.gallery),
+              ),
+              ListTile(
+                leading: const Icon(Icons.cancel),
+                title: const Text('Cancel'),
+                onTap: () => Navigator.of(ctx).pop(),
+              ),
+            ],
+          ),
+        ),
+      );
+
+      if (source == null) return;
+
+      // Pick image
+      final XFile? pickedFile = await _imagePicker.pickImage(
+        source: source,
+        imageQuality: 85,
+        maxWidth: 1024,
+        maxHeight: 1024,
+      );
+
+      if (pickedFile == null) return;
+
+      final File imageFile = File(pickedFile.path);
+
+      // Get employee ID
+      final authService = AuthService();
+      final userData = await authService.getUserData();
+      final employeeId = userData?['user_reference_id']?.toString() ??
+          userData?['userReferenceId']?.toString() ??
+          userData?['userEmpId']?.toString();
+
+      if (employeeId == null) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Unable to find employee ID')),
+        );
+        return;
+      }
+
+      // Show loading
+      setState(() {
+        _isUpdatingPhoto = true;
+      });
+
+      // Upload photo
+      final updatedData = await _employeeService.updateEmployeeProfilePhoto(
+        employeeId,
+        imageFile,
+      );
+
+      // Update local state with new photo URL
+      final photoUrl = updatedData['profile_photo_url'] ?? 
+                       updatedData['employee_photo_url'] ??
+                       updatedData['employee_photo'];
+      String? fullPhotoUrl;
+      if (photoUrl != null && photoUrl.toString().isNotEmpty) {
+        if (photoUrl.toString().startsWith('http')) {
+          fullPhotoUrl = photoUrl.toString();
+        } else {
+          fullPhotoUrl = '${ApiConfig.baseUrl}/uploads/employee/$employeeId/$photoUrl';
+        }
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _profilePhotoUrl = fullPhotoUrl;
+        _isUpdatingPhoto = false;
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Profile photo updated successfully')),
+      );
+
+      // Refresh employee data to get updated info
+      await _fetchEmployeeData();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isUpdatingPhoto = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to update profile photo: ${e.toString()}'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
   }
 }
 
