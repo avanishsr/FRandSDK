@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:open_filex/open_filex.dart';
 
 import 'home_tab.dart';
 import '../services/visitor_service.dart';
@@ -877,15 +878,16 @@ class _VisitorsTabState extends State<VisitorsTab> {
       Navigator.of(context).pop(); // Close loading dialog
 
       final fileName = filePath.split(RegExp(r'[\\/]')).last;
+      final folderPath = filePath.replaceFirst(RegExp(r'[\\/]'+RegExp.escape(fileName)+r'$'), '');
+
+      // Show info + open the PDF so user can Save/Share from their viewer
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Visitor pass downloaded: $fileName'),
-          action: SnackBarAction(
-            label: 'OK',
-            onPressed: () {},
-          ),
+          content: Text('Visitor pass downloaded: $fileName\nFolder: $folderPath'),
         ),
       );
+
+      await OpenFilex.open(filePath);
     } catch (e) {
       if (!mounted) return;
       Navigator.of(context).pop(); // Close loading dialog if still open

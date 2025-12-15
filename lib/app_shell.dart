@@ -4,7 +4,6 @@ import 'screens/attendance_tab.dart';
 import 'screens/profile_tab.dart';
 import 'screens/vehicle_tab.dart';
 import 'screens/visitors_tab.dart';
-import 'screens/notifications_tab.dart';
 import 'services/auth_service.dart';
 import 'main.dart';
 
@@ -24,22 +23,9 @@ class _AppShellState extends State<AppShell> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('FR Secure'),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back),
-          onPressed: () => Navigator.of(context).maybePop(),
-        ),
+        automaticallyImplyLeading: false,
         actions: [
-          IconButton(
-            icon: const Icon(Icons.notifications_outlined),
-            onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => const NotificationsTab(),
-                ),
-              );
-            },
-            tooltip: 'Notifications',
-          ),
+          // Notifications are not fully implemented yet, so hide the icon for now.
           PopupMenuButton<String>(
             icon: const Icon(Icons.more_vert),
             onSelected: (value) {

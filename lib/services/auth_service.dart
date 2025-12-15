@@ -126,6 +126,22 @@ class AuthService {
           : null;
     }
 
+    // Enforce that only Employee users can log in from the mobile app
+    final userType = (payload['userType'] ?? '').toString().toLowerCase();
+    final roles = payload['roles'];
+    String primaryRole = '';
+    if (roles is List && roles.isNotEmpty) {
+      primaryRole = roles.first.toString().toLowerCase();
+    }
+
+    final isEmployeeByType = userType == 'employee' || userType == 'e';
+    final isEmployeeByRole = primaryRole == 'employee' || primaryRole == 'e';
+
+    if (!isEmployeeByType && !isEmployeeByRole) {
+      // Do not persist token/user data for non-employee users
+      throw Exception('Only employee logins are allowed on this app');
+    }
+
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_tokenKey, token.toString());
     await prefs.setString(_userDataKey, jsonEncode(payload));

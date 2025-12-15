@@ -728,46 +728,17 @@ class VisitorService {
       );
 
       if (response.statusCode == 200) {
-        Directory downloadsDir;
-        
+        // Use app-specific directory (no direct /Download write)
+        Directory baseDir;
         if (Platform.isAndroid) {
-          // For Android, save to public Downloads folder
-          final externalDir = await getExternalStorageDirectory();
-          if (externalDir != null) {
-            // Navigate to the public Downloads folder
-            // Path structure: /storage/emulated/0/Download
-            final parts = externalDir.path.split('/');
-            final rootIndex = parts.indexWhere((part) => part == 'Android');
-            if (rootIndex > 0) {
-              final rootPath = parts.sublist(0, rootIndex).join('/');
-              downloadsDir = Directory('$rootPath/Download');
-            } else {
-              // Fallback: try common Android Downloads path
-              downloadsDir = Directory('/storage/emulated/0/Download');
-            }
-          } else {
-            // Ultimate fallback
-            downloadsDir = Directory('/storage/emulated/0/Download');
-          }
-          
-          // Create directory if it doesn't exist
-          if (!await downloadsDir.exists()) {
-            await downloadsDir.create(recursive: true);
-          }
-        } else if (Platform.isIOS) {
-          // For iOS, save to app's documents (accessible via Files app)
-          final dir = await getApplicationDocumentsDirectory();
-          downloadsDir = Directory('${dir.path}/Downloads');
-          if (!await downloadsDir.exists()) {
-            await downloadsDir.create(recursive: true);
-          }
+          baseDir = await getExternalStorageDirectory() ?? await getApplicationDocumentsDirectory();
         } else {
-          // Windows/Desktop: Use app documents
-          final dir = await getApplicationDocumentsDirectory();
-          downloadsDir = Directory('${dir.path}/Downloads');
-          if (!await downloadsDir.exists()) {
-            await downloadsDir.create(recursive: true);
-          }
+          baseDir = await getApplicationDocumentsDirectory();
+        }
+
+        final downloadsDir = Directory('${baseDir.path}/FRSecure/Passes');
+        if (!await downloadsDir.exists()) {
+          await downloadsDir.create(recursive: true);
         }
 
         // Create a safe filename

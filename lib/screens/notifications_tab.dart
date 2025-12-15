@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -8,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'home_tab.dart';
 import '../config/api_config.dart';
 import '../services/notifications_service.dart';
+import '../services/employee_service.dart';
 
 class NotificationsTab extends StatefulWidget {
   const NotificationsTab({super.key});
@@ -25,6 +27,8 @@ class _NotificationsTabState extends State<NotificationsTab> {
   bool _isRealtimeConnected = false;
   Timer? _reconnectTimer;
   static const int _maxRealtimeItems = 80;
+  String? _currentEmployeeId;
+  String? _userType;
 
   @override
   void initState() {
@@ -33,8 +37,46 @@ class _NotificationsTabState extends State<NotificationsTab> {
   }
 
   Future<void> _initData() async {
+    await _loadEmployeeInfo();
     await _loadNotifications();
     await _connectRealtimeFeed();
+  }
+
+  Future<void> _loadEmployeeInfo() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final userDataStr = prefs.getString('auth_user_data');
+      if (userDataStr != null) {
+        final userData = jsonDecode(userDataStr) as Map<String, dynamic>;
+        _userType = userData['userType']?.toString();
+        
+        // Get employee_id from user data or fetch from API
+        if (_userType == 'employee') {
+          final userReferenceId = userData['user_reference_id']?.toString() ?? 
+                                  userData['userEmpId']?.toString();
+          
+          if (userReferenceId != null) {
+            // Fetch employee details to get employee_id
+            try {
+              final employeeService = EmployeeService();
+              final employeeDetails = await employeeService.getEmployeeDetails(userReferenceId);
+              _currentEmployeeId = employeeDetails['employee_id']?.toString();
+              if (kDebugMode) {
+                debugPrint('[Notifications] Loaded employee_id: $_currentEmployeeId');
+              }
+            } catch (e) {
+              if (kDebugMode) {
+                debugPrint('[Notifications] Error fetching employee details: $e');
+              }
+            }
+          }
+        }
+      }
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('[Notifications] Error loading employee info: $e');
+      }
+    }
   }
 
   @override
@@ -166,9 +208,15 @@ class _NotificationsTabState extends State<NotificationsTab> {
     final normalized = _normalizeRealtimePayload(payload, channel: channel);
     if (normalized == null) return;
 
-    // Backend already filters notifications by user permissions
-    // We can optionally filter by subject_name if needed for employee-specific notifications
-    // For now, show all notifications that the backend sends
+    // Filter notifications for employees
+    if (_userType == 'employee' && !_shouldShowNotification(normalized)) {
+      if (kDebugMode) {
+        final details = normalized['details'];
+        final subjectName = details?['subject_name']?.toString() ?? 'Unknown';
+        debugPrint('[Notifications] Filtered out notification for: $subjectName');
+      }
+      return;
+    }
     
     if (kDebugMode) {
       final details = normalized['details'];
@@ -186,6 +234,38 @@ class _NotificationsTabState extends State<NotificationsTab> {
         _notifications = _notifications.sublist(0, _maxRealtimeItems);
       }
     });
+  }
+
+  /// Check if notification should be shown to the current employee
+  bool _shouldShowNotification(Map<String, dynamic> notification) {
+    if (_userType != 'employee' || _currentEmployeeId == null) {
+      // For non-employees or if employee_id not loaded, show all notifications
+      return true;
+    }
+
+    final details = notification['details'] as Map<String, dynamic>?;
+    if (details == null) return true;
+
+    final attendeeType = details['attendee_type']?.toString();
+    final attendeeId = details['attendee_id']?.toString();
+
+    // Show employee's own attendance notifications
+    if (attendeeType == 'employee' && attendeeId == _currentEmployeeId) {
+      return true;
+    }
+
+    // For visitor notifications, check if employee is the host
+    if (attendeeType == 'visitor') {
+      final hostEmpId = details['host_Emp_id']?.toString();
+      if (hostEmpId != null && hostEmpId == _currentEmployeeId) {
+        return true; // Employee is the host of this visitor
+      }
+      // If host_Emp_id is not provided or doesn't match, don't show the notification
+      return false;
+    }
+
+    // For other types (labour, etc.), don't show to regular employees
+    return false;
   }
 
   Map<String, dynamic>? _normalizeRealtimePayload(

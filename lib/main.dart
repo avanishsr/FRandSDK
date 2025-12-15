@@ -1,4 +1,5 @@
   import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'app_shell.dart';
 import 'services/auth_service.dart';
 
@@ -103,7 +104,7 @@ class _LoginPageState extends State<LoginPage> {
       return;
     }
 
-    if (_loginMethod == 'Aadhaar' && identifier.length != 12) {
+    if (_loginMethod == 'Aadhaar' && !RegExp(r'^\\d{12}\$').hasMatch(identifier)) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Aadhaar number should be 12 digits')),
       );
@@ -338,6 +339,11 @@ class _LoginPageState extends State<LoginPage> {
                               TextField(
                                 controller: _identifierController,
                                 keyboardType: _loginMethod == 'Phone' ? TextInputType.phone : TextInputType.number,
+                                maxLength: _loginMethod == 'Phone' ? 10 : 12,
+                                inputFormatters: [
+                                  FilteringTextInputFormatter.digitsOnly,
+                                  LengthLimitingTextInputFormatter(_loginMethod == 'Phone' ? 10 : 12),
+                                ],
                                 decoration: InputDecoration(
                                   hintText: _loginMethod == 'Phone'
                                       ? 'Enter your mobile number'
@@ -346,6 +352,7 @@ class _LoginPageState extends State<LoginPage> {
                                   border: OutlineInputBorder(
                                     borderRadius: BorderRadius.circular(12),
                                   ),
+                                  counterText: '',
                                   filled: true,
                                   fillColor: Theme.of(context).colorScheme.surfaceVariant.withOpacity(0.3),
                                 ),
