@@ -1,12 +1,18 @@
-  import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'app_shell.dart';
 import 'services/auth_service.dart';
+import 'services/push_notification_service.dart';
 
 // Global navigator key for handling auth redirects
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 
-void main() {
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  
+  // Initialize push notification service
+  await PushNotificationService().initialize();
+  
   runApp(const MyApp());
 }
 
@@ -63,6 +69,7 @@ class _LoginPageState extends State<LoginPage> {
   String _loginMethod = 'Phone';
   bool _credentialLoginLoading = false;
   bool _otpLoading = false;
+  bool _isCheckingAuth = true;
 
   @override
   void dispose() {
@@ -80,9 +87,35 @@ class _LoginPageState extends State<LoginPage> {
   }
 
   Future<void> _checkExistingLogin() async {
-    // Don't auto-login - always show login page
-    // If token exists but is expired, 401 errors will redirect to login
-    // This ensures user always sees login screen and can re-authenticate
+    try {
+      final auth = AuthService();
+      final token = await auth.getToken();
+      
+      if (token != null && token.isNotEmpty) {
+        // Token exists - navigate to AppShell
+        // Token will be validated on first API call
+        // If expired, 401 handler will redirect back to login
+        if (mounted) {
+          Navigator.of(context).pushReplacement(
+            MaterialPageRoute(builder: (_) => const AppShell()),
+          );
+          return;
+        }
+      }
+    } catch (e) {
+      // If any error occurs, clear invalid token and stay on login page
+      debugPrint('Error checking existing login: $e');
+      try {
+        final auth = AuthService();
+        await auth.logout();
+      } catch (_) {
+        // Ignore logout errors
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isCheckingAuth = false);
+      }
+    }
   }
 
   Future<void> _attemptLogin() async {
@@ -185,6 +218,29 @@ class _LoginPageState extends State<LoginPage> {
 
   @override
   Widget build(BuildContext context) {
+    // Show loading indicator while checking authentication
+    if (_isCheckingAuth) {
+      return Scaffold(
+        body: Container(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                Theme.of(context).colorScheme.primary,
+                Theme.of(context).colorScheme.primaryContainer,
+              ],
+            ),
+          ),
+          child: const Center(
+            child: CircularProgressIndicator(
+              color: Colors.white,
+            ),
+          ),
+        ),
+      );
+    }
+
     return Scaffold(
       body: Container(
         decoration: BoxDecoration(

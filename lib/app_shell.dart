@@ -122,7 +122,7 @@ class _AppShellState extends State<AppShell> {
         ],
       ),
       bottomNavigationBar: NavigationBar(
-        selectedIndex: _currentIndex >= 5 ? 0 : _currentIndex, // Clamp to valid range (0-4)
+        selectedIndex: _currentIndex.clamp(0, 4), // Ensure index is always in valid range (0-4)
         onDestinationSelected: (i) {
           final previousIndex = _currentIndex;
           // Don't allow navigation to index 5 (notifications) from bottom nav

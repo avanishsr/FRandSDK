@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:socket_io_client/socket_io_client.dart' as IO;
+import 'push_notification_service.dart';
 
 /// Service for managing real-time notifications via Socket.IO
 class NotificationsService {
@@ -108,6 +109,9 @@ class NotificationsService {
       // Normalize the notification payload
       final normalized = _normalizeNotification(eventType, notificationData);
       
+      // Show push notification with sound
+      _showPushNotification(normalized);
+      
       // Notify all listeners
       _notifyListeners(normalized);
     } catch (e) {
@@ -194,6 +198,21 @@ class NotificationsService {
   /// Remove a listener
   void removeListener(Function(Map<String, dynamic>) listener) {
     _listeners.remove(listener);
+  }
+
+  /// Show push notification
+  void _showPushNotification(Map<String, dynamic> notification) {
+    try {
+      final pushService = PushNotificationService();
+      pushService.showNotification(
+        title: notification['title']?.toString() ?? 'Notification',
+        body: notification['body']?.toString() ?? 'New notification received',
+      );
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('[NotificationsService] Error showing push notification: $e');
+      }
+    }
   }
 
   /// Notify all listeners
