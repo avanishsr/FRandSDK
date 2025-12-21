@@ -109,7 +109,7 @@ class _HomeTabState extends State<HomeTab> {
         // Month summary
         _attendanceService.getMonthSummary(null, employeeId).catchError((_) => <String, dynamic>{}),
         // Notifications count
-        _notificationsService.getNotificationsCount().catchError((_) => {'unread_count': 0}),
+       // _notificationsService.getNotificationsCount().catchError((_) => {'unread_count': 0}),
       ]);
 
       final todayAttendanceResult = results[0] as Map<String, dynamic>;

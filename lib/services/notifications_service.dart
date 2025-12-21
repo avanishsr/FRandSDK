@@ -1,83 +1,226 @@
-import 'dart:convert';
+import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
-import '../config/api_config.dart';
-import 'auth_headers.dart';
-import 'auth_service.dart';
-import '../main.dart';
+import 'package:socket_io_client/socket_io_client.dart' as IO;
 
+/// Service for managing real-time notifications via Socket.IO
 class NotificationsService {
-  /// Get notifications count
-  Future<Map<String, dynamic>> getNotificationsCount() async {
-    try {
-      // Backend has no notifications API; approximate with logs length
-      final response = await http.get(
-        Uri.parse(ApiConfig.logsList()),
-        headers: await AuthHeaders.jsonHeaders(),
-      ).timeout(const Duration(seconds: 10));
+  IO.Socket? _socket;
+  bool _isConnected = false;
+  final List<Function(Map<String, dynamic>)> _listeners = [];
+  Timer? _reconnectTimer;
 
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        int count = 0;
-        if (data is List) count = data.length;
-        return {'unread_count': count};
-      } else if (response.statusCode == 401) {
-        await _handleUnauthorized();
-        return {'unread_count': 0};
-      } else {
-        return {'unread_count': 0};
+  /// Get current connection status
+  bool get isConnected => _isConnected;
+
+  /// Connect to Socket.IO server
+  Future<void> connect(String socketUrl) async {
+    try {
+      // Dispose existing connection if any
+      disconnect();
+
+      if (kDebugMode) {
+        debugPrint('[NotificationsService] Connecting to $socketUrl');
       }
-    } catch (e) {
-      return {'unread_count': 0};
-    }
-  }
 
-  /// Get notifications list
-  Future<List<Map<String, dynamic>>> getNotificationsList([int? page, int? limit]) async {
-    try {
-      final response = await http.get(
-        Uri.parse(ApiConfig.logsList()),
-        headers: await AuthHeaders.jsonHeaders(),
-      ).timeout(const Duration(seconds: 10));
-
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        if (data is List) {
-          return List<Map<String, dynamic>>.from(data.map((e) => e is Map ? e : {'message': e.toString()}));
-        }
-        return [];
-      } else if (response.statusCode == 401) {
-        await _handleUnauthorized();
-        return [];
-      } else {
-        return [];
-      }
-    } catch (e) {
-      throw Exception('Error fetching notifications list: $e');
-    }
-  }
-
-  /// Mark notification as read
-  Future<void> markAsRead(String notificationId) async {
-    try {
-      // No-op since there is no notifications API in backend
-      return;
-    } catch (e) {
-      throw Exception('Error marking notification as read: $e');
-    }
-  }
-
-  /// Handle 401 unauthorized errors by logging out and redirecting to login
-  static Future<void> _handleUnauthorized() async {
-    final authService = AuthService();
-    await authService.logout();
-    
-    // Navigate to login page using global navigator key
-    if (navigatorKey.currentContext != null) {
-      Navigator.of(navigatorKey.currentContext!).pushAndRemoveUntil(
-        MaterialPageRoute(builder: (_) => const LoginPage()),
-        (route) => false,
+      _socket = IO.io(
+        socketUrl,
+        IO.OptionBuilder()
+            .setTransports(['websocket'])
+            .disableAutoConnect()
+            .enableReconnection()
+            .setReconnectionAttempts(999999) // Infinite reconnection attempts
+            .setReconnectionDelay(2000)
+            .setReconnectionDelayMax(10000)
+            .setTimeout(5000)
+            .build(),
       );
+
+      _socket!
+        ..onConnect((_) {
+          if (kDebugMode) {
+            debugPrint('[NotificationsService] ✅ Connected to Socket.IO');
+          }
+          _isConnected = true;
+          _reconnectTimer?.cancel();
+          _notifyListeners({'type': 'connection', 'status': 'connected'});
+        })
+        ..onDisconnect((_) {
+          if (kDebugMode) {
+            debugPrint('[NotificationsService] ❌ Disconnected from Socket.IO');
+          }
+          _isConnected = false;
+          _notifyListeners({'type': 'connection', 'status': 'disconnected'});
+        })
+        ..onConnectError((error) {
+          if (kDebugMode) {
+            debugPrint('[NotificationsService] ⚠️ Connection error: $error');
+          }
+          _isConnected = false;
+          _notifyListeners({'type': 'connection', 'status': 'error', 'error': error.toString()});
+        })
+        ..onError((error) {
+          if (kDebugMode) {
+            debugPrint('[NotificationsService] ⚠️ Socket error: $error');
+          }
+        })
+        ..on('authorized_recognition', (data) {
+          if (kDebugMode) {
+            debugPrint('[NotificationsService] 📨 Received authorized_recognition');
+          }
+          _handleNotification('authorized_recognition', data);
+        })
+        ..on('unauthorized_detection', (data) {
+          if (kDebugMode) {
+            debugPrint('[NotificationsService] 📨 Received unauthorized_detection');
+          }
+          _handleNotification('unauthorized_detection', data);
+        })
+        ..on('recognized_detection', (data) {
+          if (kDebugMode) {
+            debugPrint('[NotificationsService] 📨 Received recognized_detection');
+          }
+          _handleNotification('recognized_detection', data);
+        })
+        ..connect();
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('[NotificationsService] ❌ Failed to connect: $e');
+      }
+      _isConnected = false;
+      _notifyListeners({'type': 'connection', 'status': 'error', 'error': e.toString()});
     }
+  }
+
+  /// Handle incoming notification
+  void _handleNotification(String eventType, dynamic data) {
+    try {
+      Map<String, dynamic> notificationData;
+      
+      if (data is Map<String, dynamic>) {
+        notificationData = Map<String, dynamic>.from(data);
+      } else if (data is Map) {
+        notificationData = data.map((key, value) => MapEntry(key.toString(), value));
+      } else {
+        notificationData = {'raw': data.toString()};
+      }
+
+      // Normalize the notification payload
+      final normalized = _normalizeNotification(eventType, notificationData);
+      
+      // Notify all listeners
+      _notifyListeners(normalized);
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('[NotificationsService] Error handling notification: $e');
+      }
+    }
+  }
+
+  /// Normalize notification data to a consistent format
+  Map<String, dynamic> _normalizeNotification(String eventType, Map<String, dynamic> data) {
+    // Extract common fields
+    final subjectName = data['subject_name']?.toString() ?? 'Unknown';
+    final cameraName = data['camera_name']?.toString() ?? 'Unknown Camera';
+    final reason = data['reason']?.toString() ?? '';
+    final status = data['status']?.toString() ?? '';
+    
+    // Handle timestamp
+    String timestampStr = data['create_date']?.toString() ?? 
+                         data['detected_at']?.toString() ??
+                         DateTime.now().toIso8601String();
+    
+    DateTime timestamp;
+    try {
+      timestamp = DateTime.parse(timestampStr);
+    } catch (e) {
+      timestamp = DateTime.now();
+    }
+
+    // Determine notification type and title
+    String title;
+    String type;
+    
+    if (eventType == 'authorized_recognition') {
+      title = 'Authorized Recognition';
+      type = 'authorized';
+    } else if (eventType == 'unauthorized_detection') {
+      title = 'Unauthorized Detection';
+      type = 'unauthorized';
+    } else if (eventType == 'recognized_detection') {
+      title = 'Recognized Detection';
+      type = 'recognized';
+    } else {
+      title = 'Notification';
+      type = 'unknown';
+    }
+
+    // Build body text
+    final bodyParts = <String>[];
+    if (subjectName.isNotEmpty && subjectName != 'Unknown') {
+      bodyParts.add(subjectName);
+    }
+    if (cameraName.isNotEmpty && cameraName != 'Unknown Camera') {
+      bodyParts.add('Camera: $cameraName');
+    }
+    if (reason.isNotEmpty) {
+      bodyParts.add(reason);
+    }
+    final body = bodyParts.isNotEmpty ? bodyParts.join('\n') : 'Live update';
+
+    return {
+      'id': '${eventType}_${timestamp.millisecondsSinceEpoch}',
+      'title': title,
+      'body': body,
+      'timestamp': timestamp.toIso8601String(),
+      'type': type,
+      'eventType': eventType,
+      'subject_name': subjectName,
+      'camera_name': cameraName,
+      'reason': reason,
+      'status': status,
+      'reference_image': data['reference_image']?.toString(),
+      'detection_image': data['detection_image']?.toString() ?? data['image_best']?.toString(),
+      'subject_group': data['subject_group']?.toString(),
+      'raw': data,
+    };
+  }
+
+  /// Add a listener for notifications
+  void addListener(Function(Map<String, dynamic>) listener) {
+    _listeners.add(listener);
+  }
+
+  /// Remove a listener
+  void removeListener(Function(Map<String, dynamic>) listener) {
+    _listeners.remove(listener);
+  }
+
+  /// Notify all listeners
+  void _notifyListeners(Map<String, dynamic> data) {
+    for (final listener in _listeners) {
+      try {
+        listener(data);
+      } catch (e) {
+        if (kDebugMode) {
+          debugPrint('[NotificationsService] Error in listener: $e');
+        }
+      }
+    }
+  }
+
+  /// Disconnect from Socket.IO server
+  void disconnect() {
+    _reconnectTimer?.cancel();
+    _socket?.disconnect();
+    _socket?.dispose();
+    _socket = null;
+    _isConnected = false;
+  }
+
+  /// Dispose resources
+  void dispose() {
+    disconnect();
+    _listeners.clear();
   }
 }

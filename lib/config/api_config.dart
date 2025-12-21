@@ -2,10 +2,11 @@ class ApiConfig {
   // Base URL for API endpoints
   //static const String baseUrl ='https://backendrender-v0a9.onrender.com';
   // static const String baseUrl = 'https://caryn-nasial-valeria.ngrok-free.dev';
+
+  
+  // Socket.IO runs on port 4000 (local socket.io server for frontend)
+  static const String socketBaseUrl = 'https://unheartily-porpoiselike-trudi.ngrok-free.dev';
   static const String baseUrl = 'https://caryn-nasial-valeria.ngrok-free.dev';
-  // Socket.IO runs on port 4001 (separate from main Express server on 5000)
-  //static const String socketBaseUrl = 'https://notificationrender.onrender.com:4001';
-  static const String socketBaseUrl = 'http://localhost:4001';
   
   // API endpoint paths
   static const String apiAuth = '/api/auth';  

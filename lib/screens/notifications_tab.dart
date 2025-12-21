@@ -1,18 +1,14 @@
 import 'dart:async';
-import 'dart:convert';
-
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:socket_io_client/socket_io_client.dart' as IO;
-import 'package:shared_preferences/shared_preferences.dart';
-
-import 'home_tab.dart';
 import '../config/api_config.dart';
 import '../services/notifications_service.dart';
-import '../services/employee_service.dart';
+import 'home_tab.dart';
 
 class NotificationsTab extends StatefulWidget {
-  const NotificationsTab({super.key});
+  final VoidCallback? onClose;
+  final ValueChanged<int>? onNotificationCountChanged;
+  
+  const NotificationsTab({super.key, this.onClose, this.onNotificationCountChanged});
 
   @override
   State<NotificationsTab> createState() => _NotificationsTabState();
@@ -20,323 +16,198 @@ class NotificationsTab extends StatefulWidget {
 
 class _NotificationsTabState extends State<NotificationsTab> {
   final NotificationsService _notificationsService = NotificationsService();
-  List<Map<String, dynamic>> _notifications = [];
+  final List<Map<String, dynamic>> _notifications = [];
   bool _isLoading = true;
+  bool _isConnected = false;
   String? _errorMessage;
-  IO.Socket? _socket;
-  bool _isRealtimeConnected = false;
-  Timer? _reconnectTimer;
-  static const int _maxRealtimeItems = 80;
-  String? _currentEmployeeId;
-  String? _userType;
 
   @override
   void initState() {
     super.initState();
-    _initData();
+    _initializeNotifications();
   }
 
-  Future<void> _initData() async {
-    await _loadEmployeeInfo();
-    await _loadNotifications();
-    await _connectRealtimeFeed();
-  }
-
-  Future<void> _loadEmployeeInfo() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final userDataStr = prefs.getString('auth_user_data');
-      if (userDataStr != null) {
-        final userData = jsonDecode(userDataStr) as Map<String, dynamic>;
-        _userType = userData['userType']?.toString();
-        
-        // Get employee_id from user data or fetch from API
-        if (_userType == 'employee') {
-          final userReferenceId = userData['user_reference_id']?.toString() ?? 
-                                  userData['userEmpId']?.toString();
-          
-          if (userReferenceId != null) {
-            // Fetch employee details to get employee_id
-            try {
-              final employeeService = EmployeeService();
-              final employeeDetails = await employeeService.getEmployeeDetails(userReferenceId);
-              _currentEmployeeId = employeeDetails['employee_id']?.toString();
-              if (kDebugMode) {
-                debugPrint('[Notifications] Loaded employee_id: $_currentEmployeeId');
-              }
-            } catch (e) {
-              if (kDebugMode) {
-                debugPrint('[Notifications] Error fetching employee details: $e');
-              }
-            }
-          }
-        }
-      }
-    } catch (e) {
-      if (kDebugMode) {
-        debugPrint('[Notifications] Error loading employee info: $e');
-      }
+  Future<void> _initializeNotifications() async {
+    // Add listener for notifications
+    _notificationsService.addListener(_handleNotification);
+    
+    // Connect to Socket.IO server
+    await _connectToSocket();
+    
+    // Notify parent of initial count
+    if (mounted) {
+      widget.onNotificationCountChanged?.call(_notifications.length);
     }
   }
 
-  @override
-  void dispose() {
-    _reconnectTimer?.cancel();
-    _socket?.dispose();
-    super.dispose();
-  }
-
-  Future<void> _loadNotifications() async {
-    if (!mounted) return;
+  Future<void> _connectToSocket() async {
     setState(() {
       _isLoading = true;
       _errorMessage = null;
     });
 
     try {
-      final notifications = await _notificationsService.getNotificationsList();
-      if (!mounted) return;
-      setState(() {
-        _notifications = notifications;
-        _isLoading = false;
+      await _notificationsService.connect(ApiConfig.socketBaseUrl);
+      
+      // Listen for connection status changes
+      _notificationsService.addListener((data) {
+        if (data['type'] == 'connection') {
+          if (mounted) {
+            setState(() {
+              _isConnected = data['status'] == 'connected';
+              if (data['status'] == 'connected') {
+                _isLoading = false;
+                _errorMessage = null;
+              }
+            });
+          }
+        }
       });
     } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _isLoading = false;
-        _errorMessage = 'Error loading notifications: ${e.toString()}';
-      });
-    }
-  }
-
-  Future<void> _connectRealtimeFeed() async {
-    final socketUrl = ApiConfig.socketBaseUrl;
-    try {
-      _socket?.dispose();
-      
-      // Get auth token for socket connection (if needed by backend)
-      final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('auth_token');
-      
-      // Build socket options with optional auth
-      final options = IO.OptionBuilder()
-          .setTransports(['websocket'])
-          .disableAutoConnect()
-          .enableReconnection()
-          .setReconnectionAttempts(5)
-          .setReconnectionDelay(2000)
-          .setTimeout(5000);
-      
-      // Add auth token as query parameter if available
-      // Some Socket.IO servers accept auth via query params
-      if (token != null && token.isNotEmpty) {
-        options.setExtraHeaders({'Authorization': 'Bearer $token'});
-      }
-      
-      _socket = IO.io(socketUrl, options.build());
-
-      _socket!
-        ..onConnect((_) {
-          if (kDebugMode) {
-            debugPrint('[Notifications] ✅ Connected to realtime feed at $socketUrl');
-          }
-          if (mounted) {
-            setState(() => _isRealtimeConnected = true);
-          }
-        })
-        ..onDisconnect((_) {
-          if (kDebugMode) {
-            debugPrint('[Notifications] ❌ Disconnected from realtime feed');
-          }
-          if (mounted) {
-            setState(() => _isRealtimeConnected = false);
-          }
-          // Schedule reconnect on disconnect
-          _scheduleReconnect();
-        })
-        ..onError((data) {
-          if (kDebugMode) {
-            debugPrint('[Notifications] ⚠️ Socket error: $data');
-          }
-          if (mounted) {
-            setState(() => _isRealtimeConnected = false);
-          }
-          _scheduleReconnect();
-        })
-        ..onConnectError((data) {
-          if (kDebugMode) {
-            debugPrint('[Notifications] ⚠️ Connection error: $data');
-          }
-          if (mounted) {
-            setState(() => _isRealtimeConnected = false);
-          }
-          _scheduleReconnect();
-        })
-        ..on('authorized_recognition',
-            (data) => _handleRealtimeNotification(data, channel: 'authorized'))
-        ..on(
-          'unauthorized_detection',
-          (data) => _handleRealtimeNotification(
-            data,
-            channel: 'unauthorized',
-          ),
-        )
-        ..connect();
-    } catch (e) {
-      if (kDebugMode) {
-        debugPrint('[Notifications] ❌ Failed to connect socket: $e');
-      }
       if (mounted) {
-        setState(() => _isRealtimeConnected = false);
+        setState(() {
+          _isLoading = false;
+          _isConnected = false;
+          _errorMessage = 'Failed to connect: ${e.toString()}';
+        });
       }
-      _scheduleReconnect();
     }
   }
 
-  void _scheduleReconnect() {
-    _reconnectTimer?.cancel();
-    _reconnectTimer = Timer(const Duration(seconds: 5), () {
-      if (!mounted || _isRealtimeConnected) return;
-      _connectRealtimeFeed();
-    });
-  }
-
-  void _handleRealtimeNotification(
-    dynamic payload, {
-    required String channel,
-  }) {
-    final normalized = _normalizeRealtimePayload(payload, channel: channel);
-    if (normalized == null) return;
-
-    // Filter notifications for employees
-    if (_userType == 'employee' && !_shouldShowNotification(normalized)) {
-      if (kDebugMode) {
-        final details = normalized['details'];
-        final subjectName = details?['subject_name']?.toString() ?? 'Unknown';
-        debugPrint('[Notifications] Filtered out notification for: $subjectName');
+  void _handleNotification(Map<String, dynamic> notification) {
+    if (notification['type'] == 'connection') {
+      // Handle connection status updates
+      if (mounted) {
+        setState(() {
+          _isConnected = notification['status'] == 'connected';
+        });
       }
       return;
     }
-    
-    if (kDebugMode) {
-      final details = normalized['details'];
-      final subjectName = details?['subject_name']?.toString() ?? 'Unknown';
-      debugPrint('[Notifications] Realtime event received: channel=$channel, subject=$subjectName');
-    }
 
-    if (!mounted) return;
-    setState(() {
-      _notifications = [
-        normalized,
-        ..._notifications,
-      ];
-      if (_notifications.length > _maxRealtimeItems) {
-        _notifications = _notifications.sublist(0, _maxRealtimeItems);
-      }
-    });
+    // Handle actual notifications
+    if (mounted) {
+      setState(() {
+        _isLoading = false;
+        // Add notification to the top of the list
+        _notifications.insert(0, notification);
+        // Keep only the latest 100 notifications
+        if (_notifications.length > 100) {
+          _notifications.removeRange(100, _notifications.length);
+        }
+        // Notify parent of count change
+        widget.onNotificationCountChanged?.call(_notifications.length);
+      });
+    }
   }
 
-  /// Check if notification should be shown to the current employee
-  bool _shouldShowNotification(Map<String, dynamic> notification) {
-    if (_userType != 'employee' || _currentEmployeeId == null) {
-      // For non-employees or if employee_id not loaded, show all notifications
-      return true;
-    }
-
-    final details = notification['details'] as Map<String, dynamic>?;
-    if (details == null) return true;
-
-    final attendeeType = details['attendee_type']?.toString();
-    final attendeeId = details['attendee_id']?.toString();
-
-    // Show employee's own attendance notifications
-    if (attendeeType == 'employee' && attendeeId == _currentEmployeeId) {
-      return true;
-    }
-
-    // For visitor notifications, check if employee is the host
-    if (attendeeType == 'visitor') {
-      final hostEmpId = details['host_Emp_id']?.toString();
-      if (hostEmpId != null && hostEmpId == _currentEmployeeId) {
-        return true; // Employee is the host of this visitor
-      }
-      // If host_Emp_id is not provided or doesn't match, don't show the notification
-      return false;
-    }
-
-    // For other types (labour, etc.), don't show to regular employees
-    return false;
+  @override
+  void dispose() {
+    _notificationsService.removeListener(_handleNotification);
+    _notificationsService.dispose();
+    super.dispose();
   }
 
-  Map<String, dynamic>? _normalizeRealtimePayload(
-    dynamic payload, {
-    required String channel,
-  }) {
-    if (payload == null) return null;
-    Map<String, dynamic> data;
-    if (payload is Map<String, dynamic>) {
-      data = Map<String, dynamic>.from(payload);
-    } else if (payload is Map) {
-      data = payload.map((key, value) => MapEntry(key.toString(), value));
-    } else {
-      return null;
+  Color _getNotificationColor(String type) {
+    switch (type) {
+      case 'authorized':
+        return Colors.green;
+      case 'unauthorized':
+        return Colors.red;
+      case 'recognized':
+        return Colors.blue;
+      default:
+        return Colors.grey;
     }
+  }
 
-    final subject = data['subject_name']?.toString().trim();
-    final reason = data['reason']?.toString().trim();
-    final camera = data['camera_name']?.toString().trim();
-    // Backend sends timestamp in 'en-IN' format, try to parse it, fallback to ISO
-    String timestampStr = data['create_date']?.toString() ?? 
-                         data['detected_at']?.toString() ??
-                         DateTime.now().toIso8601String();
-    // Try to parse the timestamp, if it fails use current time
-    String timestamp;
+  IconData _getNotificationIcon(String type) {
+    switch (type) {
+      case 'authorized':
+        return Icons.check_circle;
+      case 'unauthorized':
+        return Icons.warning;
+      case 'recognized':
+        return Icons.person;
+      default:
+        return Icons.notifications;
+    }
+  }
+
+  String _formatTimestamp(String timestampStr) {
     try {
-      // If it's already ISO format, use it as is
-      DateTime.parse(timestampStr);
-      timestamp = timestampStr;
+      final timestamp = DateTime.parse(timestampStr);
+      final now = DateTime.now();
+      final difference = now.difference(timestamp);
+
+      if (difference.inDays == 0) {
+        if (difference.inHours == 0) {
+          if (difference.inMinutes == 0) {
+            return 'Just now';
+          }
+          return '${difference.inMinutes} minute${difference.inMinutes == 1 ? '' : 's'} ago';
+        }
+        return '${difference.inHours} hour${difference.inHours == 1 ? '' : 's'} ago';
+      } else if (difference.inDays == 1) {
+        return 'Yesterday';
+      } else if (difference.inDays < 7) {
+        return '${difference.inDays} day${difference.inDays == 1 ? '' : 's'} ago';
+      } else {
+        return '${timestamp.day}/${timestamp.month}/${timestamp.year}';
+      }
     } catch (e) {
-      // If parsing fails, convert to ISO format or use current time
-      timestamp = DateTime.now().toIso8601String();
+      return timestampStr;
     }
+  }
 
-    final bodyParts = <String>[];
-    if (subject != null && subject.isNotEmpty) bodyParts.add(subject);
-    if (camera != null && camera.isNotEmpty) bodyParts.add('Camera: $camera');
-    if (reason != null && reason.isNotEmpty) bodyParts.add(reason);
-    final body = bodyParts.isNotEmpty ? bodyParts.join('\n') : 'Live update';
+  String _formatDateTime(String timestampStr) {
+    try {
+      final timestamp = DateTime.parse(timestampStr);
+      // Format: "DD/MM/YYYY HH:MM"
+      final day = timestamp.day.toString().padLeft(2, '0');
+      final month = timestamp.month.toString().padLeft(2, '0');
+      final year = timestamp.year;
+      final hour = timestamp.hour.toString().padLeft(2, '0');
+      final minute = timestamp.minute.toString().padLeft(2, '0');
+      return '$day/$month/$year $hour:$minute';
+    } catch (e) {
+      return timestampStr;
+    }
+  }
 
-    final title = channel == 'authorized'
-        ? 'Authorized recognition'
-        : 'Unauthorized detection';
-
-    return {
-      'title': title,
-      'body': body,
-      'timestamp': timestamp,
-      'type': 'attendance',
-      'category': channel,
-      'source': 'socket',
-      'details': data,
-    };
+  void _dismissNotification(int index) {
+    if (mounted) {
+      setState(() {
+        _notifications.removeAt(index);
+        // Notify parent of count change
+        widget.onNotificationCountChanged?.call(_notifications.length);
+      });
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_isLoading) {
+    if (_isLoading && _notifications.isEmpty) {
       return const Center(child: CircularProgressIndicator());
     }
 
-    if (_errorMessage != null) {
+    if (_errorMessage != null && _notifications.isEmpty) {
       return Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Text(_errorMessage!),
+            const Icon(Icons.error_outline, size: 64, color: Colors.red),
             const SizedBox(height: 16),
-            ElevatedButton(
-              onPressed: _loadNotifications,
-              child: const Text('Retry'),
+            Text(
+              _errorMessage!,
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodyLarge,
+            ),
+            const SizedBox(height: 16),
+            ElevatedButton.icon(
+              onPressed: _connectToSocket,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Retry Connection'),
             ),
           ],
         ),
@@ -344,10 +215,10 @@ class _NotificationsTabState extends State<NotificationsTab> {
     }
 
     return RefreshIndicator(
-      onRefresh: _loadNotifications,
+      onRefresh: _connectToSocket,
       child: ListView(
         children: [
-          // Enhanced Header with Gradient (matching home_tab style)
+          // Header with Gradient
           Container(
             decoration: BoxDecoration(
               gradient: LinearGradient(
@@ -390,21 +261,42 @@ class _NotificationsTabState extends State<NotificationsTab> {
                                 ),
                           ),
                           const SizedBox(height: 4),
-                          Text(
-                            _isRealtimeConnected 
-                                ? 'Live updates active' 
-                                : 'Realtime feed disconnected',
-                            style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                                  color: Colors.white70,
+                          Row(
+                            children: [
+                              Container(
+                                width: 8,
+                                height: 8,
+                                decoration: BoxDecoration(
+                                  color: _isConnected ? Colors.green : Colors.red,
+                                  shape: BoxShape.circle,
                                 ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                _isConnected ? 'Live updates active' : 'Disconnected',
+                                style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                                      color: Colors.white70,
+                                    ),
+                              ),
+                            ],
                           ),
                         ],
                       ),
                     ),
-                    if (!_isRealtimeConnected)
+                    // Close button
+                    IconButton(
+                      icon: const Icon(Icons.close, color: Colors.white),
+                      onPressed: widget.onClose ?? () {
+                        // Default: try to find AppShell and go back to home
+                        // This is a fallback if onClose is not provided
+                        Navigator.of(context).pop();
+                      },
+                      tooltip: 'Close',
+                    ),
+                    if (!_isConnected)
                       IconButton(
                         icon: const Icon(Icons.refresh, color: Colors.white),
-                        onPressed: _connectRealtimeFeed,
+                        onPressed: _connectToSocket,
                         tooltip: 'Reconnect',
                       ),
                   ],
@@ -412,33 +304,6 @@ class _NotificationsTabState extends State<NotificationsTab> {
               ),
             ),
           ),
-
-          // Summary Card
-          if (_notifications.isNotEmpty)
-            HomeCard(
-              title: 'Summary',
-              child: Row(
-                children: [
-                  Expanded(
-                    child: _StatItem(
-                      label: 'Total',
-                      value: '${_notifications.length}',
-                      icon: Icons.notifications,
-                      color: Colors.blue,
-                    ),
-                  ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: _StatItem(
-                      label: 'Unread',
-                      value: '${_notifications.length}',
-                      icon: Icons.mark_email_unread,
-                      color: Colors.orange,
-                    ),
-                  ),
-                ],
-              ),
-            ),
 
           // Notifications List
           if (_notifications.isEmpty)
@@ -455,7 +320,9 @@ class _NotificationsTabState extends State<NotificationsTab> {
                     ),
                     const SizedBox(height: 16),
                     Text(
-                      'No notifications',
+                      _isConnected 
+                          ? 'No notifications yet' 
+                          : 'Waiting for connection...',
                       textAlign: TextAlign.center,
                       style: Theme.of(context).textTheme.bodyLarge?.copyWith(
                             color: Colors.grey,
@@ -467,46 +334,41 @@ class _NotificationsTabState extends State<NotificationsTab> {
             )
           else
             ..._notifications.asMap().entries.map((entry) {
+              final index = entry.key;
               final notification = entry.value;
-              
-              final title = notification['title'] ?? 
-                           notification['message'] ?? 
-                           notification['action'] ?? 
-                           'Notification';
-              final body = notification['body'] ?? 
-                          notification['description'] ?? 
-                          notification['details'] ?? 
-                          'No description';
-              final timestamp = notification['timestamp'] ?? 
-                              notification['created_at'] ?? 
-                              notification['date'];
+              final type = notification['type']?.toString() ?? 'unknown';
+              final color = _getNotificationColor(type);
+              final icon = _getNotificationIcon(type);
+              final timestampStr = notification['timestamp']?.toString() ?? '';
 
               return HomeCard(
-                title: title.toString(),
+                title: notification['title']?.toString() ?? 'Notification',
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    // Notification content
                     Container(
                       padding: const EdgeInsets.all(12),
                       margin: const EdgeInsets.only(bottom: 12),
                       decoration: BoxDecoration(
-                        color: _getNotificationColor(notification).withOpacity(0.1),
+                        color: color.withOpacity(0.1),
                         borderRadius: BorderRadius.circular(12),
                         border: Border.all(
-                          color: _getNotificationColor(notification).withOpacity(0.3),
+                          color: color.withOpacity(0.3),
                         ),
                       ),
                       child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Container(
                             padding: const EdgeInsets.all(8),
                             decoration: BoxDecoration(
-                              color: _getNotificationColor(notification).withOpacity(0.2),
+                              color: color.withOpacity(0.2),
                               borderRadius: BorderRadius.circular(8),
                             ),
                             child: Icon(
-                              _getNotificationIcon(notification),
-                              color: _getNotificationColor(notification),
+                              icon,
+                              color: color,
                               size: 20,
                             ),
                           ),
@@ -516,142 +378,82 @@ class _NotificationsTabState extends State<NotificationsTab> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  body.toString(),
+                                  notification['body']?.toString() ?? 'No description',
                                   style: Theme.of(context).textTheme.bodyMedium,
                                 ),
-                                if (timestamp != null) ...[
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    _formatTimestamp(timestamp),
-                                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                                        ),
-                                  ),
-                                ],
+                                const SizedBox(height: 4),
+                                // Date and Time
+                                Text(
+                                  _formatDateTime(timestampStr),
+                                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                ),
+                                const SizedBox(height: 2),
+                                // Relative time
+                                Text(
+                                  _formatTimestamp(timestampStr),
+                                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                        color: Theme.of(context).colorScheme.onSurfaceVariant.withOpacity(0.7),
+                                      ),
+                                ),
                               ],
                             ),
+                          ),
+                          // Close/Dismiss button
+                          IconButton(
+                            icon: const Icon(Icons.close, size: 18),
+                            color: Colors.grey,
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(),
+                            onPressed: () => _dismissNotification(index),
+                            tooltip: 'Dismiss',
                           ),
                         ],
                       ),
                     ),
-                    if (notification['details']?['in_time'] != null)
-                      Row(
-                        children: [
-                          const Icon(Icons.login, size: 16, color: Colors.green),
-                          const SizedBox(width: 8),
-                          Text(
-                            'Check-in: ${_formatTime(notification['details']?['in_time'])}',
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                        ],
+
+                    // Additional details if available
+                    if (notification['camera_name'] != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.videocam, size: 16, color: Colors.grey),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Camera: ${notification['camera_name']}',
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                    if (notification['details']?['out_time'] != null) ...[
-                      const SizedBox(height: 4),
-                      Row(
-                        children: [
-                          const Icon(Icons.logout, size: 16, color: Colors.orange),
-                          const SizedBox(width: 8),
-                          Text(
-                            'Check-out: ${_formatTime(notification['details']?['out_time'])}',
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                        ],
+
+                    if (notification['subject_group'] != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.group, size: 16, color: Colors.grey),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Group: ${notification['subject_group']}',
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                    ],
                   ],
                 ),
               );
             }).toList(),
         ],
       ),
-    );
-  }
-
-  String _formatTime(dynamic timeValue) {
-    if (timeValue == null) return 'N/A';
-    try {
-      final date = DateTime.parse(timeValue.toString());
-      return '${date.hour.toString().padLeft(2, '0')}:${date.minute.toString().padLeft(2, '0')}';
-    } catch (e) {
-      return timeValue.toString();
-    }
-  }
-
-  IconData _getNotificationIcon(Map<String, dynamic> notification) {
-    final type = (notification['type'] ?? notification['category'] ?? '').toString().toLowerCase();
-    if (type.contains('attendance')) return Icons.calendar_today;
-    if (type.contains('vehicle')) return Icons.directions_car;
-    if (type.contains('system')) return Icons.settings;
-    if (type.contains('error')) return Icons.error;
-    return Icons.notifications;
-  }
-
-  Color _getNotificationColor(Map<String, dynamic> notification) {
-    final type = (notification['type'] ?? notification['category'] ?? '').toString().toLowerCase();
-    if (type.contains('attendance')) return Colors.green;
-    if (type.contains('vehicle')) return Colors.blue;
-    if (type.contains('system')) return Colors.orange;
-    if (type.contains('error')) return Colors.red;
-    return Colors.grey;
-  }
-
-  String _formatTimestamp(dynamic timestamp) {
-    if (timestamp == null) return '';
-    try {
-      final date = DateTime.parse(timestamp.toString());
-      final now = DateTime.now();
-      final difference = now.difference(date);
-
-      if (difference.inDays == 0) {
-        if (difference.inHours == 0) {
-          return '${difference.inMinutes} minutes ago';
-        }
-        return '${difference.inHours} hours ago';
-      } else if (difference.inDays == 1) {
-        return 'Yesterday';
-      } else if (difference.inDays < 7) {
-        return '${difference.inDays} days ago';
-      } else {
-        return '${date.day}/${date.month}/${date.year}';
-      }
-    } catch (e) {
-      return timestamp.toString();
-    }
-  }
-}
-
-class _StatItem extends StatelessWidget {
-  final String label;
-  final String value;
-  final IconData icon;
-  final Color color;
-
-  const _StatItem({
-    required this.label,
-    required this.value,
-    required this.icon,
-    required this.color,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      children: [
-        Icon(icon, color: color, size: 32),
-        const SizedBox(height: 8),
-        Text(
-          value,
-          style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                color: color,
-                fontWeight: FontWeight.bold,
-              ),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          label,
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-      ],
     );
   }
 }

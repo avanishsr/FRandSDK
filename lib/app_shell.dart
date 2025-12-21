@@ -4,6 +4,7 @@ import 'screens/attendance_tab.dart';
 import 'screens/profile_tab.dart';
 import 'screens/vehicle_tab.dart';
 import 'screens/visitors_tab.dart';
+import 'screens/notifications_tab.dart';
 import 'services/auth_service.dart';
 import 'main.dart';
 
@@ -17,15 +18,65 @@ class AppShell extends StatefulWidget {
 class _AppShellState extends State<AppShell> {
   int _currentIndex = 0;
   final GlobalKey _attendanceTabKey = GlobalKey();
+  int _notificationCount = 0;
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
         title: const Text('FR Secure'),
-        automaticallyImplyLeading: false,
+        automaticallyImplyLeading: _currentIndex == 5,
+        leading: _currentIndex == 5
+            ? IconButton(
+                icon: const Icon(Icons.arrow_back),
+                onPressed: () {
+                  setState(() {
+                    _currentIndex = 0; // Go back to home
+                  });
+                },
+              )
+            : null,
         actions: [
-          // Notifications are not fully implemented yet, so hide the icon for now.
+          // Notification button (only show when not on notifications page)
+          if (_currentIndex != 5)
+            Stack(
+              children: [
+                IconButton(
+                  icon: const Icon(Icons.notifications_outlined),
+                  onPressed: () {
+                    setState(() {
+                      _currentIndex = 5; // Switch to notifications tab
+                    });
+                  },
+                  tooltip: 'Notifications',
+                ),
+                if (_notificationCount > 0)
+                  Positioned(
+                    right: 8,
+                    top: 8,
+                    child: Container(
+                      padding: const EdgeInsets.all(4),
+                      decoration: BoxDecoration(
+                        color: Colors.red,
+                        shape: BoxShape.circle,
+                      ),
+                      constraints: const BoxConstraints(
+                        minWidth: 16,
+                        minHeight: 16,
+                      ),
+                      child: Text(
+                        _notificationCount > 99 ? '99+' : '$_notificationCount',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           PopupMenuButton<String>(
             icon: const Icon(Icons.more_vert),
             onSelected: (value) {
@@ -56,12 +107,26 @@ class _AppShellState extends State<AppShell> {
           const ProfileTab(),
           const VehicleTab(),
           const VisitorsTab(),
+          NotificationsTab(
+            onClose: () {
+              setState(() {
+                _currentIndex = 0; // Go back to home
+              });
+            },
+            onNotificationCountChanged: (count) {
+              setState(() {
+                _notificationCount = count;
+              });
+            },
+          ), // Notifications tab is accessed via AppBar button, not bottom nav
         ],
       ),
       bottomNavigationBar: NavigationBar(
-        selectedIndex: _currentIndex,
+        selectedIndex: _currentIndex >= 5 ? 0 : _currentIndex, // Clamp to valid range (0-4)
         onDestinationSelected: (i) {
           final previousIndex = _currentIndex;
+          // Don't allow navigation to index 5 (notifications) from bottom nav
+          if (i >= 5) return;
           setState(() => _currentIndex = i);
           // Refresh attendance tab when switching to it
           if (i == 1 && previousIndex != 1) {
