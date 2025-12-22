@@ -183,7 +183,9 @@ class AuthService {
   Future<void> logout() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_tokenKey);
-    await prefs.remove(_userDataKey);
+    // Keep user data for notification filtering even when logged out
+    // This allows notifications to be filtered based on last logged-in user
+    // await prefs.remove(_userDataKey);
     await prefs.remove(_selectedRoleKey);
   }
 }

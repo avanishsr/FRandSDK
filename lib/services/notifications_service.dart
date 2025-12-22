@@ -141,17 +141,55 @@ class NotificationsService {
   Future<bool> _shouldShowNotification(String eventType, Map<String, dynamic> data) async {
     try {
       final authService = AuthService();
+      
+      // Check if currently logged in (has token)
+      final token = await authService.getToken();
+      final isLoggedIn = token != null && token.isNotEmpty;
+      
+      // Get user data (works even when logged out - uses last logged-in user)
       final userData = await authService.getUserData();
       
+      // For unauthorized_detection, filter them out if they don't match the user
+      if (eventType == 'unauthorized_detection') {
+        final attendeeType = (data['attendee_type']?.toString() ?? '').toLowerCase();
+        final subjectName = data['subject_name']?.toString() ?? '';
+        final reason = data['reason']?.toString() ?? '';
+        
+        // Always filter out "Unknown" or "Unrecognized" unauthorized detections
+        if (subjectName.toLowerCase() == 'unknown' || 
+            reason.toLowerCase().contains('unrecognized')) {
+          if (kDebugMode) {
+            debugPrint('[NotificationsService] ❌ Unrecognized/Unknown unauthorized_detection - filtering out');
+          }
+          return false;
+        }
+        
+        // If no user data at all (never logged in), filter out all unauthorized detections
+        if (userData == null) {
+          if (kDebugMode) {
+            debugPrint('[NotificationsService] No user data found, filtering out unauthorized_detection');
+          }
+          return false;
+        }
+        
+        // If unauthorized_detection has no attendee_type, filter it out
+        if (attendeeType.isEmpty) {
+          if (kDebugMode) {
+            debugPrint('[NotificationsService] ❌ Unauthorized detection without attendee_type - filtering out');
+          }
+          return false;
+        }
+      }
+      
+      // If no user data, show all other notifications (fallback for first-time users)
       if (userData == null) {
-        // If no user data, show all notifications (fallback)
         if (kDebugMode) {
           debugPrint('[NotificationsService] No user data found, showing notification');
         }
         return true;
       }
 
-      // Get logged-in employee ID and name
+      // Get logged-in (or last logged-in) employee ID and name
       final loggedInEmployeeId = userData['user_reference_id']?.toString() ?? 
                                  userData['userReferenceId']?.toString() ??
                                  userData['userEmpId']?.toString();
@@ -224,13 +262,13 @@ class NotificationsService {
       if (attendeeType == 'employee') {
         if (_matchesEmployee(attendeeId, subjectFrsId, subjectName)) {
           if (kDebugMode) {
-            debugPrint('[NotificationsService] ✅ Employee event matches logged-in employee (ID or name match)');
+            debugPrint('[NotificationsService] ✅ Employee event matches ${isLoggedIn ? "logged-in" : "last logged-in"} employee (ID or name match)');
           }
           return true;
         }
         
         if (kDebugMode) {
-          debugPrint('[NotificationsService] ❌ Employee event does not match (attendee_id: $attendeeId, subject_name: $subjectName, loggedIn: $loggedInEmployeeId/$loggedInEmployeeName)');
+          debugPrint('[NotificationsService] ❌ Employee event does not match (attendee_id: $attendeeId, subject_name: $subjectName, ${isLoggedIn ? "loggedIn" : "lastLoggedIn"}: $loggedInEmployeeId/$loggedInEmployeeName)');
         }
         return false;
       }
@@ -239,41 +277,26 @@ class NotificationsService {
       if (attendeeType == 'visitor') {
         if (_matchesVisitorHost(data)) {
           if (kDebugMode) {
-            debugPrint('[NotificationsService] ✅ Visitor event matches logged-in employee as host');
+            debugPrint('[NotificationsService] ✅ Visitor event matches ${isLoggedIn ? "logged-in" : "last logged-in"} employee as host');
           }
           return true;
         }
         
         if (kDebugMode) {
-          debugPrint('[NotificationsService] ❌ Visitor event host does not match logged-in employee');
+          debugPrint('[NotificationsService] ❌ Visitor event host does not match ${isLoggedIn ? "logged-in" : "last logged-in"} employee');
         }
         return false;
       }
       
       // For events without attendee_type, try to match by subject_name
       if (attendeeType.isEmpty) {
-        // For unauthorized_detection without attendee_type, it's usually an unrecognized face
-        // These should be filtered out as they're not relevant to any specific employee
-        if (eventType == 'unauthorized_detection') {
-          final reason = data['reason']?.toString() ?? '';
-          
-          // If it's "Unknown" or "Unrecognized", filter it out
-          if (subjectName.toLowerCase() == 'unknown' || 
-              reason.toLowerCase().contains('unrecognized')) {
-            if (kDebugMode) {
-              debugPrint('[NotificationsService] ❌ Unrecognized/Unknown unauthorized_detection - filtering out');
-            }
-            return false;
-          }
-        }
-        
         // Try to match by subject_name if it matches the logged-in employee's name
         if (subjectName.isNotEmpty && loggedInEmployeeName.isNotEmpty) {
           final normalizedSubjectName = subjectName.trim().toLowerCase();
           final normalizedEmployeeName = loggedInEmployeeName.toLowerCase();
           if (normalizedSubjectName == normalizedEmployeeName) {
             if (kDebugMode) {
-              debugPrint('[NotificationsService] ✅ Event matches logged-in employee by name: $subjectName');
+              debugPrint('[NotificationsService] ✅ Event matches ${isLoggedIn ? "logged-in" : "last logged-in"} employee by name: $subjectName');
             }
             return true;
           }

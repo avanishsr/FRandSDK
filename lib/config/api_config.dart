@@ -5,8 +5,11 @@ class ApiConfig {
 
   
   // Socket.IO runs on port 4000 (local socket.io server for frontend)
-  static const String socketBaseUrl = 'https://unheartily-porpoiselike-trudi.ngrok-free.dev';
-  static const String baseUrl = 'https://caryn-nasial-valeria.ngrok-free.dev';
+  // static const String socketBaseUrl = 'https://unheartily-porpoiselike-trudi.ngrok-free.dev';
+  // static const String baseUrl = 'https://caryn-nasial-valeria.ngrok-free.dev';
+
+  static const String socketBaseUrl = 'http://117.203.243.199:4001';
+  static const String baseUrl = 'http://117.203.243.199:5000';
   
   // API endpoint paths
   static const String apiAuth = '/api/auth';  
