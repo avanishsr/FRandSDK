@@ -11,6 +11,14 @@ class ApiConfig {
   static const String socketBaseUrl = 'http://117.203.243.199:4001';
   static const String baseUrl = 'http://117.203.243.199:5000';
   
+  // FRS Configuration
+  // TODO: Update these values from your environment or backend config
+  static const String frsBaseUrl = 'https://192.168.1.173/bt/api'; // Update with your FRS base URL
+  static Map<String, dynamic> get frsLoginCredentials => {
+    'username': 'Administrator', // Update with your FRS username
+    'password': r'pa$$word!', // Update with your FRS password (use raw string for special chars)
+  };
+  
   // API endpoint paths
   static const String apiAuth = '/api/auth';  
   static const String apiUsers = '/api/users';
@@ -197,6 +205,7 @@ class ApiConfig {
   static String verifyAadhaar() => '$aadhaarBaseUrl/verify-aadhaar';
   static String verifyAadhaarOtp() => '$aadhaarBaseUrl/verify-otp';
   static String uploadSelfie() => '$aadhaarBaseUrl/upload-selfie';
+  static String uploadEmployeeSelfies() => '$aadhaarBaseUrl/employeeupload-selfies';
   static String fetchAttendanceRecord() => '$aadhaarBaseUrl/fetch_attendance_record';
   static String markManualAttendance() => '$aadhaarBaseUrl/mark_manual_attendance';
   

@@ -1,9 +1,13 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:path/path.dart' as path;
 import 'home_tab.dart';
 import '../services/employee_service.dart';
 import '../services/auth_service.dart';
+import '../services/aadhaar_service.dart';
 import '../config/api_config.dart';
 import '../main.dart';
 import '../utils/app_text_styles.dart';
@@ -17,6 +21,7 @@ class ProfileTab extends StatefulWidget {
 
 class _ProfileTabState extends State<ProfileTab> {
   final EmployeeService _employeeService = EmployeeService();
+  final AadhaarService _aadhaarService = AadhaarService();
   final ImagePicker _imagePicker = ImagePicker();
   Map<String, dynamic>? _employeeData;
   bool _isLoading = true;
@@ -73,19 +78,33 @@ class _ProfileTabState extends State<ProfileTab> {
         locName = await _employeeService.getLocationName(employeeDetails['employee_location_id'].toString());
       }
 
-      // Get profile photo URL
-      final photoUrl = employeeDetails['profile_photo_url'] ?? 
-                       employeeDetails['employee_photo_url'] ??
+      // Get profile photo URL - check for employee_photo_url from API response
+      final photoUrl = employeeDetails['employee_photo_url'] ?? 
+                       employeeDetails['profile_photo_url'] ??
                        employeeDetails['employee_photo'];
       String? fullPhotoUrl;
       if (photoUrl != null && photoUrl.toString().isNotEmpty) {
-        if (photoUrl.toString().startsWith('http')) {
-          fullPhotoUrl = photoUrl.toString();
+        final photoUrlString = photoUrl.toString();
+        if (photoUrlString.startsWith('http://') || photoUrlString.startsWith('https://')) {
+          // Already a full URL - add cache-busting parameter to force refresh
+          final uri = Uri.parse(photoUrlString);
+          fullPhotoUrl = uri.replace(queryParameters: {
+            ...uri.queryParameters,
+            't': DateTime.now().millisecondsSinceEpoch.toString(),
+          }).toString();
+        } else if (photoUrlString.startsWith('data:image')) {
+          // Base64 image data
+          fullPhotoUrl = photoUrlString;
+        } else if (photoUrlString.startsWith('/')) {
+          // Absolute path from server root - add cache-busting
+          fullPhotoUrl = '${ApiConfig.baseUrl}$photoUrlString?t=${DateTime.now().millisecondsSinceEpoch}';
         } else {
-          // Construct full URL if it's just a filename
-          fullPhotoUrl = '${ApiConfig.baseUrl}/uploads/employee/$employeeId/$photoUrl';
+          // Relative path - construct full URL with cache-busting
+          fullPhotoUrl = '${ApiConfig.baseUrl}/uploads/employee/$employeeId/$photoUrlString?t=${DateTime.now().millisecondsSinceEpoch}';
         }
       }
+      
+      print('Employee photo URL: $fullPhotoUrl');
 
       setState(() {
         _employeeData = employeeDetails;
@@ -192,7 +211,19 @@ class _ProfileTabState extends State<ProfileTab> {
                               radius: 48,
                               backgroundColor: Theme.of(context).colorScheme.surface,
                               backgroundImage: _profilePhotoUrl != null
-                                  ? NetworkImage(_profilePhotoUrl!)
+                                  ? (_profilePhotoUrl!.startsWith('data:image')
+                                      ? MemoryImage(
+                                          base64Decode(
+                                            _profilePhotoUrl!.split(',')[1],
+                                          ),
+                                        ) as ImageProvider
+                                      : NetworkImage(
+                                          _profilePhotoUrl!,
+                                          // Add cache-busting headers
+                                          headers: {
+                                            'Cache-Control': 'no-cache',
+                                          },
+                                        ))
                                   : null,
                               child: _profilePhotoUrl == null
                                   ? Text(
@@ -211,13 +242,17 @@ class _ProfileTabState extends State<ProfileTab> {
                           bottom: 0,
                           right: 0,
                           child: Container(
+                            width: 36,
+                            height: 36,
                             decoration: BoxDecoration(
                               color: Theme.of(context).colorScheme.primary,
                               shape: BoxShape.circle,
                               border: Border.all(color: Colors.white, width: 2),
                             ),
                             child: IconButton(
-                              icon: const Icon(Icons.camera_alt, color: Colors.white, size: 20),
+                              icon: const Icon(Icons.camera_alt, color: Colors.white, size: 16),
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(),
                               onPressed: _isUpdatingPhoto ? null : _updateProfilePhoto,
                               tooltip: 'Update Photo',
                             ),
@@ -358,6 +393,15 @@ class _ProfileTabState extends State<ProfileTab> {
             ),
           ),
 
+          // Three Photo Upload Card
+          HomeCard(
+            title: 'Face Recognition Photos',
+            child: _ThreePhotoUploadSection(
+              employeeAadhaar: employee['employee_aadhaar_number']?.toString() ?? '',
+              employeeService: _employeeService,
+            ),
+          ),
+
           // Logout Button
           Padding(
             padding: const EdgeInsets.all(16),
@@ -444,15 +488,27 @@ class _ProfileTabState extends State<ProfileTab> {
               child: InteractiveViewer(
                 minScale: 0.5,
                 maxScale: 4.0,
-                child: Image.network(
-                  _profilePhotoUrl!,
-                  fit: BoxFit.contain,
-                  errorBuilder: (context, error, stackTrace) {
-                    return const Center(
-                      child: Icon(Icons.error_outline, color: Colors.white, size: 64),
-                    );
-                  },
-                ),
+                child: _profilePhotoUrl!.startsWith('data:image')
+                    ? Image.memory(
+                        base64Decode(
+                          _profilePhotoUrl!.split(',')[1],
+                        ),
+                        fit: BoxFit.contain,
+                        errorBuilder: (context, error, stackTrace) {
+                          return const Center(
+                            child: Icon(Icons.error_outline, color: Colors.white, size: 64),
+                          );
+                        },
+                      )
+                    : Image.network(
+                        _profilePhotoUrl!,
+                        fit: BoxFit.contain,
+                        errorBuilder: (context, error, stackTrace) {
+                          return const Center(
+                            child: Icon(Icons.error_outline, color: Colors.white, size: 64),
+                          );
+                        },
+                      ),
               ),
             ),
             Positioned(
@@ -515,17 +571,20 @@ class _ProfileTabState extends State<ProfileTab> {
 
       final File imageFile = File(pickedFile.path);
 
-      // Get employee ID
-      final authService = AuthService();
-      final userData = await authService.getUserData();
-      final employeeId = userData?['user_reference_id']?.toString() ??
-          userData?['userReferenceId']?.toString() ??
-          userData?['userEmpId']?.toString();
-
-      if (employeeId == null) {
+      // Get employee Aadhaar number from employee data
+      if (_employeeData == null) {
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Unable to find employee ID')),
+          const SnackBar(content: Text('Employee data not loaded')),
+        );
+        return;
+      }
+
+      final aadhaarNumber = _employeeData!['employee_aadhaar_number']?.toString();
+      if (aadhaarNumber == null || aadhaarNumber.isEmpty) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Aadhaar number not found for employee')),
         );
         return;
       }
@@ -535,36 +594,34 @@ class _ProfileTabState extends State<ProfileTab> {
         _isUpdatingPhoto = true;
       });
 
-      // Upload photo
-      final updatedData = await _employeeService.updateEmployeeProfilePhoto(
-        employeeId,
-        imageFile,
+      // Upload photo using /upload-selfie route
+      await _aadhaarService.uploadSelfie(
+        aadhaarNumber: aadhaarNumber,
+        selfieFile: imageFile,
+        fieldName: 'employee_photo',
       );
-
-      // Update local state with new photo URL
-      final photoUrl = updatedData['profile_photo_url'] ?? 
-                       updatedData['employee_photo_url'] ??
-                       updatedData['employee_photo'];
-      String? fullPhotoUrl;
-      if (photoUrl != null && photoUrl.toString().isNotEmpty) {
-        if (photoUrl.toString().startsWith('http')) {
-          fullPhotoUrl = photoUrl.toString();
-        } else {
-          fullPhotoUrl = '${ApiConfig.baseUrl}/uploads/employee/$employeeId/$photoUrl';
-        }
-      }
 
       if (!mounted) return;
+      
+      // Clear the current photo URL to force refresh
       setState(() {
-        _profilePhotoUrl = fullPhotoUrl;
+        _profilePhotoUrl = null;
         _isUpdatingPhoto = false;
       });
-
+      
+      // Show success message
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Profile photo updated successfully')),
+        const SnackBar(
+          content: Text('Profile photo updated successfully'),
+          backgroundColor: Colors.green,
+        ),
       );
 
-      // Refresh employee data to get updated info
+      // Wait a moment for server to process, then refresh employee data
+      await Future.delayed(const Duration(milliseconds: 500));
+      
+      // Refresh employee data to get updated photo URL with cache-busting
+      // This ensures we get the latest photo URL from the server
       await _fetchEmployeeData();
     } catch (e) {
       if (!mounted) return;
@@ -578,6 +635,362 @@ class _ProfileTabState extends State<ProfileTab> {
         ),
       );
     }
+  }
+}
+
+class _ThreePhotoUploadSection extends StatefulWidget {
+  final String employeeAadhaar;
+  final EmployeeService employeeService;
+
+  const _ThreePhotoUploadSection({
+    required this.employeeAadhaar,
+    required this.employeeService,
+  });
+
+  @override
+  State<_ThreePhotoUploadSection> createState() => _ThreePhotoUploadSectionState();
+}
+
+class _ThreePhotoUploadSectionState extends State<_ThreePhotoUploadSection> {
+  final ImagePicker _imagePicker = ImagePicker();
+  File? _frontPhoto;
+  File? _leftPhoto;
+  File? _rightPhoto;
+  bool _isUploading = false;
+
+  Future<void> _pickPhoto(String type) async {
+    try {
+      final ImageSource? source = await showModalBottomSheet<ImageSource>(
+        context: context,
+        builder: (ctx) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.camera_alt),
+                title: const Text('Take Photo'),
+                onTap: () => Navigator.of(ctx).pop(ImageSource.camera),
+              ),
+              ListTile(
+                leading: const Icon(Icons.photo_library),
+                title: const Text('Choose from Gallery'),
+                onTap: () => Navigator.of(ctx).pop(ImageSource.gallery),
+              ),
+              ListTile(
+                leading: const Icon(Icons.cancel),
+                title: const Text('Cancel'),
+                onTap: () => Navigator.of(ctx).pop(),
+              ),
+            ],
+          ),
+        ),
+      );
+
+      if (source == null) return;
+
+      final XFile? pickedFile = await _imagePicker.pickImage(
+        source: source,
+        imageQuality: 85,
+        maxWidth: 1024,
+        maxHeight: 1024,
+      );
+
+      if (pickedFile == null) return;
+
+      // Copy the file to a permanent location to avoid PathNotFoundException
+      final Directory appDocDir = await getApplicationDocumentsDirectory();
+      final String fileName = '${type}_${DateTime.now().millisecondsSinceEpoch}${path.extension(pickedFile.path)}';
+      final String permanentPath = path.join(appDocDir.path, fileName);
+      
+      // Copy the picked file to permanent location
+      final File permanentFile = await File(pickedFile.path).copy(permanentPath);
+
+      setState(() {
+        if (type == 'front') {
+          _frontPhoto = permanentFile;
+        } else if (type == 'left') {
+          _leftPhoto = permanentFile;
+        } else if (type == 'right') {
+          _rightPhoto = permanentFile;
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Error picking photo: ${e.toString()}')),
+      );
+    }
+  }
+
+  Future<void> _uploadPhotos() async {
+    if (_frontPhoto == null && _leftPhoto == null && _rightPhoto == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please select at least one photo')),
+      );
+      return;
+    }
+
+    if (widget.employeeAadhaar.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Aadhaar number is required')),
+      );
+      return;
+    }
+
+    setState(() {
+      _isUploading = true;
+    });
+
+    try {
+      final result = await widget.employeeService.uploadEmployeeSelfies(
+        aadhaarNumber: widget.employeeAadhaar,
+        frontPhoto: _frontPhoto,
+        leftPhoto: _leftPhoto,
+        rightPhoto: _rightPhoto,
+      );
+
+      if (!mounted) return;
+      
+      final successCount = result['success_count'] ?? 0;
+      final errorCount = result['error_count'] ?? 0;
+      final totalCount = result['total_count'] ?? 0;
+      final errors = result['errors'] as Map<String, String>?;
+      
+      String message;
+      Color backgroundColor;
+      
+      if (errorCount == 0 && successCount > 0) {
+        // All successful
+        message = 'All $successCount photo(s) uploaded successfully!';
+        backgroundColor = Colors.green;
+        
+        // Clear photos after successful upload
+        setState(() {
+          _frontPhoto = null;
+          _leftPhoto = null;
+          _rightPhoto = null;
+        });
+      } else if (successCount > 0 && errorCount > 0) {
+        // Partial success
+        final errorDetails = errors?.entries
+            .map((e) => '${e.key}: ${e.value.split('Exception: ').last}')
+            .join('\n') ?? '';
+        message = '$successCount of $totalCount photo(s) uploaded successfully.\n'
+            'Failed: ${errors?.keys.join(', ') ?? 'unknown'}\n'
+            '$errorDetails';
+        backgroundColor = Colors.orange;
+      } else {
+        // All failed
+        final errorDetails = errors?.values
+            .map((e) => e.split('Exception: ').last)
+            .join('\n') ?? 'Unknown error';
+        message = 'Failed to upload photos:\n$errorDetails';
+        backgroundColor = Colors.red;
+      }
+      
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(message),
+          backgroundColor: backgroundColor,
+          duration: Duration(seconds: errorCount > 0 ? 6 : 4),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      
+      // Extract error message
+      String errorMessage = e.toString();
+      if (errorMessage.contains('Exception: ')) {
+        errorMessage = errorMessage.replaceFirst('Exception: ', '');
+      }
+      
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to upload selfies: $errorMessage'),
+          backgroundColor: Colors.red,
+          duration: const Duration(seconds: 5),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isUploading = false;
+        });
+      }
+    }
+  }
+
+  Widget _buildPhotoSlot({
+    required String type,
+    required String label,
+    required String instruction,
+    required IconData icon,
+    File? photo,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        border: Border.all(
+          color: photo != null
+              ? Theme.of(context).colorScheme.primary
+              : Colors.grey.shade300,
+          width: photo != null ? 2 : 1,
+        ),
+        borderRadius: BorderRadius.circular(12),
+        color: photo != null
+            ? Theme.of(context).colorScheme.primaryContainer.withOpacity(0.1)
+            : null,
+      ),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Icon(
+                icon,
+                size: 24,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      label,
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.bold,
+                          ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      instruction,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: Theme.of(context).colorScheme.onSurfaceVariant,
+                          ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          GestureDetector(
+            onTap: () => _pickPhoto(type),
+            child: Container(
+              height: 120,
+              width: double.infinity,
+              decoration: BoxDecoration(
+                color: Colors.grey.shade100,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: Colors.grey.shade300),
+              ),
+              child: photo != null
+                  ? ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: Image.file(
+                        photo,
+                        fit: BoxFit.cover,
+                      ),
+                    )
+                  : Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.add_a_photo,
+                          size: 40,
+                          color: Colors.grey.shade400,
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          'Tap to add photo',
+                          style: TextStyle(
+                            color: Colors.grey.shade600,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                    ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.primaryContainer.withOpacity(0.2),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                Icons.info_outline,
+                size: 20,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Upload three photos for better face recognition accuracy',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        _buildPhotoSlot(
+          type: 'front',
+          label: 'Front View',
+          instruction: 'Face the camera straight on',
+          icon: Icons.face,
+          photo: _frontPhoto,
+        ),
+        const SizedBox(height: 12),
+        _buildPhotoSlot(
+          type: 'left',
+          label: 'Left Profile (45°)',
+          instruction: 'Turn your head 45° to the left',
+          icon: Icons.arrow_back_ios,
+          photo: _leftPhoto,
+        ),
+        const SizedBox(height: 12),
+        _buildPhotoSlot(
+          type: 'right',
+          label: 'Right Profile (45°)',
+          instruction: 'Turn your head 45° to the right',
+          icon: Icons.arrow_forward_ios,
+          photo: _rightPhoto,
+        ),
+        const SizedBox(height: 16),
+        SizedBox(
+          width: double.infinity,
+          child: ElevatedButton.icon(
+            onPressed: _isUploading ? null : _uploadPhotos,
+            icon: _isUploading
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.cloud_upload),
+            label: Text(_isUploading ? 'Uploading...' : 'Upload Photos'),
+            style: ElevatedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+            ),
+          ),
+        ),
+      ],
+    );
   }
 }
 

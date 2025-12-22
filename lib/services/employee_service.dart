@@ -401,4 +401,182 @@ class EmployeeService {
       throw Exception('Error updating profile photo: $e');
     }
   }
+
+  /// Upload a single selfie (front, left, or right) for employee
+  Future<Map<String, dynamic>> uploadSingleSelfie({
+    required String aadhaarNumber,
+    required File photo,
+    required String photoType, // 'front', 'left', or 'right'
+  }) async {
+    try {
+      // Verify file exists before attempting upload
+      if (!await photo.exists()) {
+        throw Exception('$photoType photo file not found');
+      }
+
+      final request = http.MultipartRequest(
+        'POST',
+        Uri.parse(ApiConfig.uploadSelfie()),
+      );
+      
+      final headers = await AuthHeaders.jsonHeaders();
+      headers.remove('Content-Type');
+      request.headers.addAll(headers);
+      
+      request.fields['aadhaarNumber'] = aadhaarNumber;
+      
+      // The /upload-selfie route expects 'employee_photo' field name
+      // We'll use the same field name for all three photos (front, left, right)
+      // The backend will process them sequentially
+      request.files.add(await http.MultipartFile.fromPath(
+        'employee_photo',
+        photo.path,
+      ));
+      
+      final streamedResponse = await request.send();
+      final response = await http.Response.fromStream(streamedResponse);
+      
+      // Log response for debugging
+      print('Upload $photoType selfie response status: ${response.statusCode}');
+      print('Upload $photoType selfie response body: ${response.body}');
+      
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        
+        // Check if the response indicates actual success
+        if (data is Map) {
+          // Check for success field in response
+          if (data['success'] == false) {
+            final errorMsg = data['message'] ?? 
+                           data['error'] ?? 
+                           'Upload failed on server';
+            throw Exception(errorMsg);
+          }
+          
+          // Check for FRS ID to confirm FRS upload succeeded
+          if (data['frs_id'] == null && data['data']?['frs_id'] == null) {
+            // This might be okay if it's an update, but log it
+            print('Warning: No FRS ID in response. FRS upload may have failed.');
+          }
+          
+          if (data['data'] != null) {
+            return Map<String, dynamic>.from(data['data']);
+          }
+          return Map<String, dynamic>.from(data);
+        }
+        return Map<String, dynamic>.from(data);
+      } else if (response.statusCode == 401) {
+        await _handleUnauthorized();
+        throw Exception('Session expired. Please login again.');
+      } else {
+        String errorMessage = 'Failed to upload $photoType selfie: ${response.statusCode}';
+        try {
+          final errorBody = jsonDecode(response.body);
+          if (errorBody is Map) {
+            errorMessage = errorBody['message'] ??
+                errorBody['error'] ??
+                errorBody['errors']?.toString() ??
+                errorMessage;
+          }
+        } catch (_) {
+          if (response.body.isNotEmpty) {
+            errorMessage = '$errorMessage\n${response.body}';
+          }
+        }
+        throw Exception(errorMessage);
+      }
+    } catch (e) {
+      throw Exception('Error uploading $photoType selfie: $e');
+    }
+  }
+
+  /// Upload three selfies (front, left, right) for employee
+  /// Uses /upload-selfie route one by one for each photo
+  Future<Map<String, dynamic>> uploadEmployeeSelfies({
+    required String aadhaarNumber,
+    File? frontPhoto,
+    File? leftPhoto,
+    File? rightPhoto,
+  }) async {
+    if (frontPhoto == null && leftPhoto == null && rightPhoto == null) {
+      throw Exception('At least one selfie (front, left, or right) is required');
+    }
+
+    final results = <String, dynamic>{};
+    final errors = <String, String>{};
+    String? frsId;
+
+    // Determine upload order: front first (as it's typically the primary photo)
+    final uploadQueue = <MapEntry<String, File>>[];
+    if (frontPhoto != null) {
+      uploadQueue.add(MapEntry('front', frontPhoto));
+    }
+    if (leftPhoto != null) {
+      uploadQueue.add(MapEntry('left', leftPhoto));
+    }
+    if (rightPhoto != null) {
+      uploadQueue.add(MapEntry('right', rightPhoto));
+    }
+
+    // Upload photos sequentially using /upload-selfie route
+    for (int i = 0; i < uploadQueue.length; i++) {
+      final entry = uploadQueue[i];
+      final photoType = entry.key;
+      final photo = entry.value;
+
+      try {
+        // Add a small delay between uploads to ensure backend has time to process
+        if (i > 0) {
+          await Future.delayed(const Duration(milliseconds: 1000));
+        }
+
+        print('Uploading $photoType photo (${i + 1}/${uploadQueue.length}) via /upload-selfie route');
+        
+        final result = await uploadSingleSelfie(
+          aadhaarNumber: aadhaarNumber,
+          photo: photo,
+          photoType: photoType,
+        );
+        results[photoType] = result;
+
+        // Extract FRS ID from first successful upload
+        if (frsId == null) {
+          frsId = result['frs_id']?.toString() ?? 
+                  result['data']?['frs_id']?.toString();
+          
+          if (frsId != null && frsId.isNotEmpty) {
+            print('FRS ID obtained from $photoType upload: $frsId');
+          }
+        }
+        
+        print('Successfully uploaded $photoType photo');
+      } catch (e) {
+        errors[photoType] = e.toString();
+        print('Error uploading $photoType: $e');
+      }
+    }
+
+    // Return combined results
+    final response = <String, dynamic>{
+      'results': results,
+      'errors': errors,
+      'success_count': results.length,
+      'error_count': errors.length,
+      'total_count': results.length + errors.length,
+      'frs_id': frsId,
+    };
+
+    // If all failed, throw an error
+    if (results.isEmpty && errors.isNotEmpty) {
+      throw Exception('All uploads failed: ${errors.values.join('; ')}');
+    }
+
+    // If some failed, include warnings
+    if (errors.isNotEmpty) {
+      response['has_partial_errors'] = true;
+      response['warning'] = 'Some photos failed to upload: ${errors.keys.join(', ')}';
+    }
+
+    return response;
+  }
 }
