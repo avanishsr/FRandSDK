@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 import 'screens/home_tab.dart';
 import 'screens/attendance_tab.dart';
 import 'screens/profile_tab.dart';
@@ -16,7 +17,7 @@ class AppShell extends StatefulWidget {
   State<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends State<AppShell> {
+class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   int _currentIndex = 0;
   final GlobalKey _attendanceTabKey = GlobalKey();
   int _notificationCount = 0;
@@ -24,8 +25,27 @@ class _AppShellState extends State<AppShell> {
   @override
   void initState() {
     super.initState();
+    // Observe app lifecycle changes
+    WidgetsBinding.instance.addObserver(this);
     // Start foreground service when app shell is created (after login)
     _startForegroundService();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    final foregroundService = ForegroundSocketService();
+    
+    if (state == AppLifecycleState.resumed) {
+      // App came to foreground - ensure service is running
+      foregroundService.ensureServiceRunning();
+    }
   }
 
   Future<void> _startForegroundService() async {

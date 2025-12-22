@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import '../services/employee_service.dart';
 import '../services/attendance_service.dart';
-import '../services/notifications_service.dart';
 import '../services/aadhaar_service.dart';
 import '../services/auth_service.dart';
 import '../utils/date_utils.dart' as DateUtil;
@@ -46,7 +45,6 @@ class HomeTab extends StatefulWidget {
 class _HomeTabState extends State<HomeTab> {
   final EmployeeService _employeeService = EmployeeService();
   final AttendanceService _attendanceService = AttendanceService();
-  final NotificationsService _notificationsService = NotificationsService();
   final AadhaarService _aadhaarService = AadhaarService();
 
   Map<String, dynamic>? _employeeData;
@@ -114,7 +112,8 @@ class _HomeTabState extends State<HomeTab> {
 
       final todayAttendanceResult = results[0] as Map<String, dynamic>;
       final monthSummaryResult = results[1] as Map<String, dynamic>;
-      final notificationsCount = results[2] as Map<String, dynamic>;
+      // Notifications count is commented out, so set to 0
+      // final notificationsCount = results[2] as Map<String, dynamic>;
       
       // Convert empty maps to null for optional data
       final todayAttendance = todayAttendanceResult.isEmpty ? null : todayAttendanceResult;
@@ -125,7 +124,7 @@ class _HomeTabState extends State<HomeTab> {
         _departmentName = deptName;
         _todayAttendance = todayAttendance;
         _monthSummary = monthSummary;
-        _unreadNotifications = notificationsCount['unread_count'] ?? 0;
+        _unreadNotifications = 0; // Set to 0 since notifications service is commented out
         _isLoading = false;
       });
     } catch (e) {

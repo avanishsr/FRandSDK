@@ -11,12 +11,57 @@ final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   
-  // Initialize push notification service
-  await PushNotificationService().initialize();
+  // Initialize services with timeout and error handling to prevent app from hanging
+  try {
+    // Initialize push notification service with timeout
+    await PushNotificationService()
+        .initialize()
+        .timeout(
+          const Duration(seconds: 5),
+          onTimeout: () {
+            debugPrint('[Main] PushNotificationService initialization timeout');
+          },
+        )
+        .catchError((e) {
+      debugPrint('[Main] PushNotificationService initialization error: $e');
+    });
+  } catch (e) {
+    debugPrint('[Main] Error initializing PushNotificationService: $e');
+  }
+
+  try {
+    // Initialize foreground socket service with timeout
+    final foregroundService = ForegroundSocketService();
+    await foregroundService
+        .initialize()
+        .timeout(
+          const Duration(seconds: 5),
+          onTimeout: () {
+            debugPrint('[Main] ForegroundSocketService initialization timeout');
+          },
+        )
+        .catchError((e) {
+      debugPrint('[Main] ForegroundSocketService initialization error: $e');
+    });
+
+    // Check and restart service if it should be running (e.g., after app was killed)
+    // Use timeout to prevent hanging
+    await foregroundService
+        .ensureServiceRunning()
+        .timeout(
+          const Duration(seconds: 3),
+          onTimeout: () {
+            debugPrint('[Main] ForegroundSocketService ensureServiceRunning timeout');
+          },
+        )
+        .catchError((e) {
+      debugPrint('[Main] ForegroundSocketService ensureServiceRunning error: $e');
+    });
+  } catch (e) {
+    debugPrint('[Main] Error initializing ForegroundSocketService: $e');
+  }
   
-  // Initialize foreground socket service
-  await ForegroundSocketService().initialize();
-  
+  // Always run the app, even if services fail to initialize
   runApp(const MyApp());
 }
 
@@ -93,7 +138,16 @@ class _LoginPageState extends State<LoginPage> {
   Future<void> _checkExistingLogin() async {
     try {
       final auth = AuthService();
-      final token = await auth.getToken();
+      // Add timeout to prevent hanging on token retrieval
+      final token = await auth
+          .getToken()
+          .timeout(
+            const Duration(seconds: 3),
+            onTimeout: () {
+              debugPrint('Error checking existing login: getToken() timeout');
+              return null;
+            },
+          );
       
       if (token != null && token.isNotEmpty) {
         // Token exists - navigate to AppShell
@@ -111,7 +165,17 @@ class _LoginPageState extends State<LoginPage> {
       debugPrint('Error checking existing login: $e');
       try {
         final auth = AuthService();
-        await auth.logout();
+        await auth
+            .logout()
+            .timeout(
+              const Duration(seconds: 2),
+              onTimeout: () {
+                debugPrint('Error checking existing login: logout() timeout');
+              },
+            )
+            .catchError((_) {
+          // Ignore logout errors
+        });
       } catch (_) {
         // Ignore logout errors
       }

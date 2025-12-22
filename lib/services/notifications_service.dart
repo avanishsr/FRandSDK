@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:socket_io_client/socket_io_client.dart' as IO;
 import 'push_notification_service.dart';
+import 'auth_service.dart';
 
 /// Service for managing real-time notifications via Socket.IO
 class NotificationsService {
@@ -100,7 +101,7 @@ class NotificationsService {
   }
 
   /// Handle incoming notification
-  void _handleNotification(String eventType, dynamic data) {
+  void _handleNotification(String eventType, dynamic data) async {
     try {
       Map<String, dynamic> notificationData;
       
@@ -110,6 +111,15 @@ class NotificationsService {
         notificationData = data.map((key, value) => MapEntry(key.toString(), value));
       } else {
         notificationData = {'raw': data.toString()};
+      }
+
+      // Filter notification based on logged-in employee
+      final shouldShow = await _shouldShowNotification(eventType, notificationData);
+      if (!shouldShow) {
+        if (kDebugMode) {
+          debugPrint('[NotificationsService] ⏭️ Notification filtered out (not relevant to logged-in employee)');
+        }
+        return;
       }
 
       // Normalize the notification payload
@@ -124,6 +134,167 @@ class NotificationsService {
       if (kDebugMode) {
         debugPrint('[NotificationsService] Error handling notification: $e');
       }
+    }
+  }
+
+  /// Check if notification should be shown based on logged-in employee
+  Future<bool> _shouldShowNotification(String eventType, Map<String, dynamic> data) async {
+    try {
+      final authService = AuthService();
+      final userData = await authService.getUserData();
+      
+      if (userData == null) {
+        // If no user data, show all notifications (fallback)
+        if (kDebugMode) {
+          debugPrint('[NotificationsService] No user data found, showing notification');
+        }
+        return true;
+      }
+
+      // Get logged-in employee ID and name
+      final loggedInEmployeeId = userData['user_reference_id']?.toString() ?? 
+                                 userData['userReferenceId']?.toString() ??
+                                 userData['userEmpId']?.toString();
+      
+      // Get logged-in employee name (try multiple possible field names)
+      final loggedInEmployeeName = (userData['userName']?.toString() ?? 
+                                    userData['employee_name']?.toString() ?? 
+                                    userData['name']?.toString() ?? '').trim();
+      
+      if (loggedInEmployeeId == null || loggedInEmployeeId.isEmpty) {
+        // If no employee ID, show all notifications (fallback)
+        if (kDebugMode) {
+          debugPrint('[NotificationsService] No employee ID found, showing notification');
+        }
+        return true;
+      }
+
+      // Helper function to check if employee matches by ID or name
+      bool _matchesEmployee(String? attendeeId, String? subjectFrsId, String? subjectName) {
+        final userEmployeeId = userData['employee_id']?.toString() ?? '';
+        final employeeFrsId = userData['employee_frs_id']?.toString() ?? '';
+        
+        // Match by ID
+        bool matchesById = attendeeId == loggedInEmployeeId || 
+                          attendeeId == userEmployeeId ||
+                          (subjectFrsId != null && subjectFrsId.isNotEmpty && subjectFrsId == employeeFrsId);
+        
+        // Match by name (case-insensitive, trimmed)
+        bool matchesByName = false;
+        if (subjectName != null && subjectName.isNotEmpty && loggedInEmployeeName.isNotEmpty) {
+          final normalizedSubjectName = subjectName.trim().toLowerCase();
+          final normalizedEmployeeName = loggedInEmployeeName.toLowerCase();
+          matchesByName = normalizedSubjectName == normalizedEmployeeName;
+        }
+        
+        return matchesById || matchesByName;
+      }
+
+      // Helper function to check if visitor host matches
+      bool _matchesVisitorHost(Map<String, dynamic> data) {
+        final hostEmpId = data['host_Emp_id']?.toString() ?? 
+                         data['host_emp_id']?.toString() ??
+                         data['hostEmpId']?.toString() ??
+                         '';
+        
+        if (hostEmpId.isEmpty) {
+          // Check in raw data or appointment data
+          final rawData = data['raw'] ?? data;
+          if (rawData is Map) {
+            final appointmentHostId = rawData['host_Emp_id']?.toString() ?? 
+                                     rawData['host_emp_id']?.toString() ??
+                                     '';
+            return appointmentHostId == loggedInEmployeeId || 
+                   appointmentHostId == userData['employee_id']?.toString();
+          }
+          return false;
+        }
+        
+        return hostEmpId == loggedInEmployeeId || 
+               hostEmpId == userData['employee_id']?.toString();
+      }
+
+      // Filter all event types that have attendee_type
+      final attendeeType = (data['attendee_type']?.toString() ?? '').toLowerCase();
+      final attendeeId = data['attendee_id']?.toString() ?? '';
+      final subjectFrsId = data['subject_frs_id']?.toString() ?? '';
+      final subjectName = data['subject_name']?.toString() ?? '';
+      
+      // For employee events, check if it matches logged-in employee by ID or name
+      if (attendeeType == 'employee') {
+        if (_matchesEmployee(attendeeId, subjectFrsId, subjectName)) {
+          if (kDebugMode) {
+            debugPrint('[NotificationsService] ✅ Employee event matches logged-in employee (ID or name match)');
+          }
+          return true;
+        }
+        
+        if (kDebugMode) {
+          debugPrint('[NotificationsService] ❌ Employee event does not match (attendee_id: $attendeeId, subject_name: $subjectName, loggedIn: $loggedInEmployeeId/$loggedInEmployeeName)');
+        }
+        return false;
+      }
+      
+      // For visitor events, check if logged-in employee is the host
+      if (attendeeType == 'visitor') {
+        if (_matchesVisitorHost(data)) {
+          if (kDebugMode) {
+            debugPrint('[NotificationsService] ✅ Visitor event matches logged-in employee as host');
+          }
+          return true;
+        }
+        
+        if (kDebugMode) {
+          debugPrint('[NotificationsService] ❌ Visitor event host does not match logged-in employee');
+        }
+        return false;
+      }
+      
+      // For events without attendee_type, try to match by subject_name
+      if (attendeeType.isEmpty) {
+        // For unauthorized_detection without attendee_type, it's usually an unrecognized face
+        // These should be filtered out as they're not relevant to any specific employee
+        if (eventType == 'unauthorized_detection') {
+          final reason = data['reason']?.toString() ?? '';
+          
+          // If it's "Unknown" or "Unrecognized", filter it out
+          if (subjectName.toLowerCase() == 'unknown' || 
+              reason.toLowerCase().contains('unrecognized')) {
+            if (kDebugMode) {
+              debugPrint('[NotificationsService] ❌ Unrecognized/Unknown unauthorized_detection - filtering out');
+            }
+            return false;
+          }
+        }
+        
+        // Try to match by subject_name if it matches the logged-in employee's name
+        if (subjectName.isNotEmpty && loggedInEmployeeName.isNotEmpty) {
+          final normalizedSubjectName = subjectName.trim().toLowerCase();
+          final normalizedEmployeeName = loggedInEmployeeName.toLowerCase();
+          if (normalizedSubjectName == normalizedEmployeeName) {
+            if (kDebugMode) {
+              debugPrint('[NotificationsService] ✅ Event matches logged-in employee by name: $subjectName');
+            }
+            return true;
+          }
+        }
+        
+        // For other events without attendee_type, filter them out by default
+        // (they're not associated with any specific employee/visitor)
+        if (kDebugMode) {
+          debugPrint('[NotificationsService] ❌ Event has no attendee_type and name does not match - filtering out');
+        }
+        return false;
+      }
+      
+      // For other attendee types (labour, etc.), show all for now
+      return true;
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('[NotificationsService] Error checking notification filter: $e');
+      }
+      // On error, show notification (fail open)
+      return true;
     }
   }
 
