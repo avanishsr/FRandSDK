@@ -453,6 +453,7 @@ class _VisitorsTabState extends State<VisitorsTab> {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
+      backgroundColor: Colors.transparent,
       builder: (_) => AddVisitorSheet(
         visitorService: _visitorService,
         employeeService: _employeeService,
@@ -1549,16 +1550,18 @@ class _AddVisitorSheetState extends State<AddVisitorSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
-
-    return Padding(
-      padding: EdgeInsets.only(bottom: bottomInset),
-      child: SingleChildScrollView(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          child: Form(
-            key: _formKey,
-            child: Column(
+    return Scaffold(
+      resizeToAvoidBottomInset: false,
+      body: SingleChildScrollView(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.of(context).viewInsets.bottom,
+          left: 16,
+          right: 16,
+          top: 12,
+        ),
+        child: Form(
+          key: _formKey,
+          child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
@@ -1878,7 +1881,6 @@ class _AddVisitorSheetState extends State<AddVisitorSheet> {
             ),
           ),
         ),
-      ),
     );
   }
 }

@@ -286,6 +286,9 @@ class _HomeTabState extends State<HomeTab> {
     }
 
     final employeeName = _employeeData?['employee_name'] ?? 'User';
+    final nameParts = employeeName.split(' ');
+    final firstName = nameParts.isNotEmpty ? nameParts.first : employeeName;
+    final lastName = nameParts.length > 1 ? nameParts.sublist(1).join(' ') : '';
     final employeeId = _employeeData?['employee_id'] ?? 'N/A';
     final initials = _getInitials(employeeName);
     final presentDays = _monthSummary?['present_days'] ?? 0;
@@ -335,12 +338,28 @@ class _HomeTabState extends State<HomeTab> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Welcome, $employeeName',
+                            'Welcome,',
                             style: AppTextStyles.welcomeText(context).copyWith(
                               color: Colors.white,
                             ),
                           ),
                           const SizedBox(height: 2),
+                          Text(
+                            firstName,
+                            style: AppTextStyles.welcomeText(context).copyWith(
+                              color: Colors.white,
+                            ),
+                          ),
+                          if (lastName.isNotEmpty) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              lastName,
+                              style: AppTextStyles.welcomeText(context).copyWith(
+                                color: Colors.white,
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 4),
                           Text(
                             '$employeeId • ${_departmentName ?? "N/A"}',
                             style: AppTextStyles.subtitle(context).copyWith(
@@ -350,24 +369,13 @@ class _HomeTabState extends State<HomeTab> {
                         ],
                       ),
                     ),
-                    IconButton(
-                      icon: _unreadNotifications > 0
-                          ? Badge(
-                              label: Text(_unreadNotifications.toString()),
-                              child: const Icon(Icons.notifications, color: Colors.white),
-                            )
-                          : const Icon(Icons.notifications, color: Colors.white),
-                      onPressed: () {
-                        // Navigate to notifications
-                      },
-                    ),
                   ],
                 ),
               ),
             ),
           ),
 
-          // Mark Attendance Card
+          // Attendance Status Card
           Builder(
             builder: (context) {
               final checkInTime = _todayAttendance?['check_in_time'];
@@ -375,7 +383,7 @@ class _HomeTabState extends State<HomeTab> {
               final hasAttendance = _todayAttendance?['has_attendance'] ?? false;
               
               return HomeCard(
-                title: "Mark Attendance",
+                title: "Attendance Status",
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -462,18 +470,6 @@ class _HomeTabState extends State<HomeTab> {
                           ],
                         ),
                       ),
-                    ElevatedButton.icon(
-                      // Temporarily disabled until check-in/check-out logic is finalized
-                      onPressed: null,
-                      icon: Icon(_getAttendanceButtonIcon()),
-                      label: Text(_getAttendanceButtonLabel()),
-                      style: ElevatedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 18),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                    ),
                   ],
                 ),
               );
@@ -588,3 +584,4 @@ class _ActionChip extends StatelessWidget {
     );
   }
 }
+

@@ -459,6 +459,7 @@ class _VehicleTabState extends State<VehicleTab> {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
+      backgroundColor: Colors.transparent,
       builder: (_) => AddVehicleSheet(vehicleService: _vehicleService),
     );
 
@@ -1101,16 +1102,18 @@ class _AddVehicleSheetState extends State<AddVehicleSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
-
-    return Padding(
-      padding: EdgeInsets.only(bottom: bottomInset),
-      child: SingleChildScrollView(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-          child: Form(
-            key: _formKey,
-            child: Column(
+    return Scaffold(
+      resizeToAvoidBottomInset: false,
+      body: SingleChildScrollView(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.of(context).viewInsets.bottom,
+          left: 24,
+          right: 24,
+          top: 16,
+        ),
+        child: Form(
+          key: _formKey,
+          child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
@@ -1392,7 +1395,6 @@ class _AddVehicleSheetState extends State<AddVehicleSheet> {
             ),
           ),
         ),
-      ),
     );
   }
 }
