@@ -83,6 +83,12 @@ class NotificationsService {
           }
           _handleNotification('recognized_detection', data);
         })
+        ..on('attendance_marked', (data) {
+          if (kDebugMode) {
+            debugPrint('[NotificationsService] 📨 Received attendance_marked');
+          }
+          _handleNotification('attendance_marked', data);
+        })
         ..connect();
     } catch (e) {
       if (kDebugMode) {
@@ -154,6 +160,9 @@ class NotificationsService {
     } else if (eventType == 'recognized_detection') {
       title = 'Recognized Detection';
       type = 'recognized';
+    } else if (eventType == 'attendance_marked') {
+      title = 'Attendance Marked';
+      type = 'attendance';
     } else {
       title = 'Notification';
       type = 'unknown';
@@ -161,14 +170,30 @@ class NotificationsService {
 
     // Build body text
     final bodyParts = <String>[];
-    if (subjectName.isNotEmpty && subjectName != 'Unknown') {
-      bodyParts.add(subjectName);
-    }
-    if (cameraName.isNotEmpty && cameraName != 'Unknown Camera') {
-      bodyParts.add('Camera: $cameraName');
-    }
-    if (reason.isNotEmpty) {
-      bodyParts.add(reason);
+    if (eventType == 'attendance_marked') {
+      // Special handling for attendance_marked event
+      final entryType = data['entry_type']?.toString() ?? 'attendance';
+      if (subjectName.isNotEmpty && subjectName != 'Unknown') {
+        bodyParts.add('$subjectName - ${entryType == 'in' ? 'Checked In' : 'Checked Out'}');
+      } else {
+        bodyParts.add('${entryType == 'in' ? 'Checked In' : 'Checked Out'}');
+      }
+      // Add location or other details if available
+      final location = data['location']?.toString();
+      if (location != null && location.isNotEmpty) {
+        bodyParts.add('Location: $location');
+      }
+    } else {
+      // Standard handling for other events
+      if (subjectName.isNotEmpty && subjectName != 'Unknown') {
+        bodyParts.add(subjectName);
+      }
+      if (cameraName.isNotEmpty && cameraName != 'Unknown Camera') {
+        bodyParts.add('Camera: $cameraName');
+      }
+      if (reason.isNotEmpty) {
+        bodyParts.add(reason);
+      }
     }
     final body = bodyParts.isNotEmpty ? bodyParts.join('\n') : 'Live update';
 

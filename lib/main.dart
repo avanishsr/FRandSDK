@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'app_shell.dart';
 import 'services/auth_service.dart';
 import 'services/push_notification_service.dart';
+import 'services/foreground_socket_service.dart';
 
 // Global navigator key for handling auth redirects
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
@@ -12,6 +13,9 @@ void main() async {
   
   // Initialize push notification service
   await PushNotificationService().initialize();
+  
+  // Initialize foreground socket service
+  await ForegroundSocketService().initialize();
   
   runApp(const MyApp());
 }

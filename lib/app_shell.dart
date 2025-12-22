@@ -6,6 +6,7 @@ import 'screens/vehicle_tab.dart';
 import 'screens/visitors_tab.dart';
 import 'screens/notifications_tab.dart';
 import 'services/auth_service.dart';
+import 'services/foreground_socket_service.dart';
 import 'main.dart';
 
 class AppShell extends StatefulWidget {
@@ -19,6 +20,22 @@ class _AppShellState extends State<AppShell> {
   int _currentIndex = 0;
   final GlobalKey _attendanceTabKey = GlobalKey();
   int _notificationCount = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    // Start foreground service when app shell is created (after login)
+    _startForegroundService();
+  }
+
+  Future<void> _startForegroundService() async {
+    try {
+      final foregroundService = ForegroundSocketService();
+      await foregroundService.startService();
+    } catch (e) {
+      debugPrint('Error starting foreground service: $e');
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -171,6 +188,15 @@ class _AppShellState extends State<AppShell> {
     if (shouldLogout == true && context.mounted) {
       try {
         final authService = AuthService();
+        
+        // Stop foreground service on logout
+        try {
+          final foregroundService = ForegroundSocketService();
+          await foregroundService.stopService();
+        } catch (e) {
+          debugPrint('Error stopping foreground service: $e');
+        }
+        
         await authService.logout();
         
         if (!context.mounted) return;
