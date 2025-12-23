@@ -453,16 +453,36 @@ class EmployeeService {
             throw Exception(errorMsg);
           }
           
+          // Extract FRS ID from various possible locations in response
+          String? frsId;
+          frsId = data['frs_id']?.toString() ?? 
+                  data['data']?['frs_id']?.toString() ??
+                  data['employee_frs_id']?.toString() ??
+                  data['data']?['employee_frs_id']?.toString();
+          
           // Check for FRS ID to confirm FRS upload succeeded
-          if (data['frs_id'] == null && data['data']?['frs_id'] == null) {
+          if (frsId == null || frsId.isEmpty) {
             // This might be okay if it's an update, but log it
             print('Warning: No FRS ID in response. FRS upload may have failed.');
+          } else {
+            print('FRS ID found in response: $frsId');
           }
           
+          // Return data with FRS ID included if found
           if (data['data'] != null) {
-            return Map<String, dynamic>.from(data['data']);
+            final result = Map<String, dynamic>.from(data['data']);
+            if (frsId != null && frsId.isNotEmpty) {
+              result['frs_id'] = frsId;
+            }
+            return result;
           }
-          return Map<String, dynamic>.from(data);
+          
+          // If no nested data, return the whole response but ensure frs_id is at top level
+          final result = Map<String, dynamic>.from(data);
+          if (frsId != null && frsId.isNotEmpty && result['frs_id'] == null) {
+            result['frs_id'] = frsId;
+          }
+          return result;
         }
         return Map<String, dynamic>.from(data);
       } else if (response.statusCode == 401) {
@@ -539,10 +559,26 @@ class EmployeeService {
         );
         results[photoType] = result;
 
-        // Extract FRS ID from first successful upload
+        // Extract FRS ID from response - check multiple possible locations
         if (frsId == null) {
+          // Check various possible locations for frs_id
           frsId = result['frs_id']?.toString() ?? 
-                  result['data']?['frs_id']?.toString();
+                  result['data']?['frs_id']?.toString() ??
+                  result['employee_frs_id']?.toString() ??
+                  result['data']?['employee_frs_id']?.toString();
+          
+          // Also check if result contains nested data with FRS-related keys
+          if (frsId == null) {
+            for (final key in result.keys) {
+              if (key.toString().toLowerCase().contains('frs')) {
+                final value = result[key];
+                if (value != null && value.toString().isNotEmpty) {
+                  frsId = value.toString();
+                  break;
+                }
+              }
+            }
+          }
           
           if (frsId != null && frsId.isNotEmpty) {
             print('FRS ID obtained from $photoType upload: $frsId');

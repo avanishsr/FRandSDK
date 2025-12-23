@@ -31,6 +31,9 @@ class _ProfileTabState extends State<ProfileTab> {
   String? _designationName;
   String? _locationName;
   String? _profilePhotoUrl;
+  bool _isValidatingAadhaar = false;
+  bool _aadhaarVerified = false;
+  String? _aadhaarPhoto;
 
   @override
   void initState() {
@@ -104,6 +107,21 @@ class _ProfileTabState extends State<ProfileTab> {
         }
       }
       
+      // Check if Aadhaar photo exists and mark as verified
+      final aadhaarPhoto = employeeDetails['employee_aadhaar_photo'];
+      bool aadhaarVerified = false;
+      String? aadhaarPhotoUrl;
+      if (aadhaarPhoto != null && aadhaarPhoto.toString().isNotEmpty) {
+        aadhaarVerified = true;
+        final aadhaarPhotoString = aadhaarPhoto.toString();
+        if (aadhaarPhotoString.startsWith('data:image')) {
+          aadhaarPhotoUrl = aadhaarPhotoString;
+        } else {
+          // Assume it's base64 without data URI prefix
+          aadhaarPhotoUrl = 'data:image/jpeg;base64,$aadhaarPhotoString';
+        }
+      }
+      
       print('Employee photo URL: $fullPhotoUrl');
 
       setState(() {
@@ -112,6 +130,8 @@ class _ProfileTabState extends State<ProfileTab> {
         _designationName = desigName;
         _locationName = locName;
         _profilePhotoUrl = fullPhotoUrl;
+        _aadhaarVerified = aadhaarVerified;
+        _aadhaarPhoto = aadhaarPhotoUrl;
         _isLoading = false;
       });
     } catch (e) {
@@ -137,7 +157,8 @@ class _ProfileTabState extends State<ProfileTab> {
 
   String _formatAadhar(dynamic aadhar) {
     if (aadhar == null) return 'N/A';
-    final str = aadhar.toString();
+    // Convert to String safely - handle both int and String
+    final str = aadhar is String ? aadhar : aadhar.toString();
     if (str.length >= 12) {
       return '${str.substring(0, 4)}-${str.substring(4, 8)}-${str.substring(8, 12)}';
     }
@@ -338,10 +359,21 @@ class _ProfileTabState extends State<ProfileTab> {
                   value: employee['phone_number'] ?? 'N/A',
                 ),
                 const Divider(),
-                _ProfileInfoTile(
+                _AadhaarValidationTile(
                   icon: Icons.credit_card_outlined,
                   label: 'Aadhaar Number',
                   value: _formatAadhar(employee['employee_aadhaar_number']),
+                  aadhaarNumber: employee['employee_aadhaar_number']?.toString() ?? '',
+                  isVerified: _aadhaarVerified,
+                  aadhaarPhoto: _aadhaarPhoto,
+                  isValidating: _isValidatingAadhaar,
+                  onValidate: _handleValidateAadhaar,
+                  onVerified: (photo) {
+                    setState(() {
+                      _aadhaarVerified = true;
+                      _aadhaarPhoto = photo;
+                    });
+                  },
                 ),
                 const Divider(),
                 _ProfileInfoTile(
@@ -636,6 +668,280 @@ class _ProfileTabState extends State<ProfileTab> {
       );
     }
   }
+
+  Future<void> _handleValidateAadhaar(String aadhaarNumber) async {
+    // Validate Aadhaar format
+    if (!RegExp(r'^\d{12}$').hasMatch(aadhaarNumber)) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please enter a valid 12-digit Aadhaar number'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+
+    setState(() {
+      _isValidatingAadhaar = true;
+    });
+
+    try {
+      // Step 1: Request OTP - ensure aadhaarNumber is a String
+      final aadhaarStr = aadhaarNumber.toString().trim();
+      final response = await _aadhaarService.verifyAadhaar(aadhaarStr);
+      
+      if (!mounted) return;
+
+      if (response['code'] == 200 && response['success'] == true) {
+        // Extract reference_id and convert to String (it might be int or String)
+        final referenceIdValue = response['data']?['reference_id'];
+        final referenceId = referenceIdValue?.toString();
+        final message = response['data']?['message']?.toString() ?? 'OTP sent successfully!';
+
+        if (referenceId == null || referenceId.isEmpty) {
+          setState(() {
+            _isValidatingAadhaar = false;
+          });
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Failed to get reference ID'),
+              backgroundColor: Colors.red,
+            ),
+          );
+          return;
+        }
+
+        // Reset loading state before showing dialog
+        setState(() {
+          _isValidatingAadhaar = false;
+        });
+
+        // Show success message that OTP was sent
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(message),
+              backgroundColor: Colors.green,
+              duration: const Duration(seconds: 2),
+            ),
+          );
+        }
+
+        // Wait a moment for the snackbar to show, then show OTP dialog
+        await Future.delayed(const Duration(milliseconds: 500));
+
+        // Show OTP dialog
+        if (mounted) {
+          final otpResult = await _showOtpDialog(referenceId, aadhaarNumber);
+          
+          if (otpResult == true && mounted) {
+            // Verification successful
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Aadhaar verified successfully!'),
+                backgroundColor: Colors.green,
+              ),
+            );
+          }
+        }
+      } else {
+        final errorMessage = response['message'] ?? 
+                           response['data']?['message'] ?? 
+                           'Failed to verify Aadhaar';
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(errorMessage),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Error: ${e.toString()}'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isValidatingAadhaar = false;
+        });
+      }
+    }
+  }
+
+  Future<bool?> _showOtpDialog(String referenceId, String aadhaarNumber) async {
+    final otpController = TextEditingController();
+    bool isVerifying = false;
+
+    if (!mounted) return false;
+
+    return showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+          title: const Row(
+            children: [
+              Icon(Icons.verified_user, color: Colors.blue),
+              SizedBox(width: 8),
+              Text('Verify Aadhaar OTP'),
+            ],
+          ),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'An OTP has been sent to your registered mobile number. Please enter the 6-digit OTP to verify your Aadhaar.',
+                  style: TextStyle(fontSize: 14),
+                ),
+                const SizedBox(height: 20),
+                TextField(
+                  controller: otpController,
+                  keyboardType: TextInputType.number,
+                  maxLength: 6,
+                  autofocus: true,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 24,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: 8,
+                  ),
+                  decoration: InputDecoration(
+                    labelText: 'Enter 6-digit OTP',
+                    hintText: '000000',
+                    hintStyle: TextStyle(
+                      fontSize: 24,
+                      letterSpacing: 8,
+                      color: Colors.grey.shade400,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(8),
+                      borderSide: BorderSide(color: Colors.grey.shade300),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(8),
+                      borderSide: BorderSide(color: Colors.grey.shade300),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(8),
+                      borderSide: BorderSide(
+                        color: Theme.of(context).colorScheme.primary,
+                        width: 2,
+                      ),
+                    ),
+                    prefixIcon: const Icon(Icons.lock_outline),
+                    counterText: '',
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 16,
+                    ),
+                  ),
+                  enabled: !isVerifying,
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: isVerifying
+                  ? null
+                  : () => Navigator.of(dialogContext).pop(false),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: isVerifying
+                  ? null
+                  : () async {
+                    final otp = otpController.text.trim();
+                    if (otp.length != 6) {
+                      ScaffoldMessenger.of(dialogContext).showSnackBar(
+                        const SnackBar(
+                          content: Text('Please enter a valid 6-digit OTP'),
+                          backgroundColor: Colors.red,
+                        ),
+                      );
+                      return;
+                    }
+
+                    setDialogState(() {
+                      isVerifying = true;
+                    });
+
+                    try {
+                      // Ensure all parameters are strings
+                      final response = await _aadhaarService.verifyAadhaarOtp(
+                        aadhaarNumber: aadhaarNumber.toString().trim(),
+                        referenceId: referenceId.toString().trim(),
+                        otp: otp.trim(),
+                      );
+
+                      if (response['code'] == 200 && response['success'] == true) {
+                        final photo = response['photo'];
+                        if (photo != null && mounted) {
+                          _onVerified(photo);
+                        }
+                        if (mounted) {
+                          Navigator.of(dialogContext).pop(true);
+                        }
+                      } else {
+                        final errorMessage = response['message'] ?? 
+                                           'Invalid OTP. Please try again.';
+                        if (mounted) {
+                          ScaffoldMessenger.of(dialogContext).showSnackBar(
+                            SnackBar(
+                              content: Text(errorMessage),
+                              backgroundColor: Colors.red,
+                            ),
+                          );
+                        }
+                        setDialogState(() {
+                          isVerifying = false;
+                        });
+                      }
+                    } catch (e) {
+                      if (mounted) {
+                        ScaffoldMessenger.of(dialogContext).showSnackBar(
+                          SnackBar(
+                            content: Text('Error: ${e.toString()}'),
+                            backgroundColor: Colors.red,
+                          ),
+                        );
+                      }
+                      setDialogState(() {
+                        isVerifying = false;
+                      });
+                    }
+                  },
+              child: isVerifying
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Text('Verify'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _onVerified(String photo) {
+    setState(() {
+      _aadhaarVerified = true;
+      _aadhaarPhoto = photo;
+    });
+  }
 }
 
 class _ThreePhotoUploadSection extends StatefulWidget {
@@ -751,18 +1057,35 @@ class _ThreePhotoUploadSectionState extends State<_ThreePhotoUploadSection> {
 
       if (!mounted) return;
       
-      final successCount = result['success_count'] ?? 0;
-      final errorCount = result['error_count'] ?? 0;
-      final totalCount = result['total_count'] ?? 0;
-      final errors = result['errors'] as Map<String, String>?;
+      // Check if data reached FRS server by checking for frs_id
+      final frsId = result['frs_id'];
+      final results = result['results'] as Map<String, dynamic>?;
       
-      String message;
-      Color backgroundColor;
+      // Check if any of the results contain frs_id
+      bool dataReachedFrs = false;
+      if (frsId != null && frsId.toString().isNotEmpty) {
+        dataReachedFrs = true;
+      } else if (results != null) {
+        // Check individual results for frs_id
+        for (final resultEntry in results.values) {
+          if (resultEntry is Map) {
+            final resultFrsId = resultEntry['frs_id']?.toString() ?? 
+                              resultEntry['data']?['frs_id']?.toString();
+            if (resultFrsId != null && resultFrsId.isNotEmpty) {
+              dataReachedFrs = true;
+              break;
+            }
+          }
+        }
+      }
       
-      if (errorCount == 0 && successCount > 0) {
-        // All successful
-        message = 'All $successCount photo(s) uploaded successfully!';
-        backgroundColor = Colors.green;
+      // If data reached FRS server, show success message and ignore errors
+      if (dataReachedFrs) {
+        // Count how many photos were actually uploaded
+        final uploadedCount = results?.length ?? 0;
+        final message = uploadedCount == 3 
+            ? 'images uploaded successfully!'
+            : 'image(s) uploaded successfully!';
         
         // Clear photos after successful upload
         setState(() {
@@ -770,31 +1093,61 @@ class _ThreePhotoUploadSectionState extends State<_ThreePhotoUploadSection> {
           _leftPhoto = null;
           _rightPhoto = null;
         });
-      } else if (successCount > 0 && errorCount > 0) {
-        // Partial success
-        final errorDetails = errors?.entries
-            .map((e) => '${e.key}: ${e.value.split('Exception: ').last}')
-            .join('\n') ?? '';
-        message = '$successCount of $totalCount photo(s) uploaded successfully.\n'
-            'Failed: ${errors?.keys.join(', ') ?? 'unknown'}\n'
-            '$errorDetails';
-        backgroundColor = Colors.orange;
+        
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(message),
+            backgroundColor: Colors.green,
+            duration: const Duration(seconds: 4),
+          ),
+        );
       } else {
-        // All failed
-        final errorDetails = errors?.values
-            .map((e) => e.split('Exception: ').last)
-            .join('\n') ?? 'Unknown error';
-        message = 'Failed to upload photos:\n$errorDetails';
-        backgroundColor = Colors.red;
+        // If data didn't reach FRS, show error
+        final successCount = result['success_count'] ?? 0;
+        final errorCount = result['error_count'] ?? 0;
+        final totalCount = result['total_count'] ?? 0;
+        final errors = result['errors'] as Map<String, String>?;
+        
+        String message;
+        Color backgroundColor;
+        
+        if (errorCount == 0 && successCount > 0) {
+          // All successful but no FRS ID (shouldn't happen, but handle it)
+          message = 'All $successCount photo(s) uploaded successfully!';
+          backgroundColor = Colors.green;
+          
+          // Clear photos after successful upload
+          setState(() {
+            _frontPhoto = null;
+            _leftPhoto = null;
+            _rightPhoto = null;
+          });
+        } else if (successCount > 0 && errorCount > 0) {
+          // Partial success
+          final errorDetails = errors?.entries
+              .map((e) => '${e.key}: ${e.value.split('Exception: ').last}')
+              .join('\n') ?? '';
+          message = '$successCount of $totalCount photo(s) uploaded successfully.\n'
+              'Failed: ${errors?.keys.join(', ') ?? 'unknown'}\n'
+              '$errorDetails';
+          backgroundColor = Colors.orange;
+        } else {
+          // All failed
+          final errorDetails = errors?.values
+              .map((e) => e.split('Exception: ').last)
+              .join('\n') ?? 'Unknown error';
+          message = 'Failed to upload photos:\n$errorDetails';
+          backgroundColor = Colors.red;
+        }
+        
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(message),
+            backgroundColor: backgroundColor,
+            duration: Duration(seconds: errorCount > 0 ? 6 : 4),
+          ),
+        );
       }
-      
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(message),
-          backgroundColor: backgroundColor,
-          duration: Duration(seconds: errorCount > 0 ? 6 : 4),
-        ),
-      );
     } catch (e) {
       if (!mounted) return;
       
@@ -1044,6 +1397,184 @@ class _ProfileInfoTile extends StatelessWidget {
               ],
             ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AadhaarValidationTile extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final String value;
+  final String aadhaarNumber;
+  final bool isVerified;
+  final String? aadhaarPhoto;
+  final bool isValidating;
+  final Function(String) onValidate;
+  final Function(String) onVerified;
+
+  const _AadhaarValidationTile({
+    required this.icon,
+    required this.label,
+    required this.value,
+    required this.aadhaarNumber,
+    required this.isVerified,
+    this.aadhaarPhoto,
+    required this.isValidating,
+    required this.onValidate,
+    required this.onVerified,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.primaryContainer.withOpacity(0.3),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(
+                  icon,
+                  size: 20,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            label,
+                            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                                ),
+                          ),
+                        ),
+                        if (isVerified)
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: Colors.green.withOpacity(0.2),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: Colors.green, width: 1),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.verified,
+                                  size: 14,
+                                  color: Colors.green,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  'Verified',
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.green,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            value,
+                            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                                  fontWeight: FontWeight.w500,
+                                ),
+                          ),
+                        ),
+                        if (!isVerified && aadhaarNumber.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(left: 8),
+                            child: ElevatedButton.icon(
+                              onPressed: isValidating ? null : () => onValidate(aadhaarNumber),
+                              icon: isValidating
+                                  ? const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                                      ),
+                                    )
+                                  : const Icon(Icons.verified_user, size: 16),
+                              label: Text(isValidating ? 'Validating...' : 'Validate'),
+                              style: ElevatedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                minimumSize: const Size(0, 36),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (isVerified && aadhaarPhoto != null) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.grey.shade100,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: Colors.grey.shade300),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Aadhaar Photo',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                  ),
+                  const SizedBox(height: 8),
+                  Center(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: aadhaarPhoto!.startsWith('data:image')
+                          ? Image.memory(
+                              base64Decode(
+                                aadhaarPhoto!.split(',')[1],
+                              ),
+                              width: 150,
+                              height: 150,
+                              fit: BoxFit.cover,
+                            )
+                          : Image.network(
+                              aadhaarPhoto!,
+                              width: 150,
+                              height: 150,
+                              fit: BoxFit.cover,
+                            ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );
