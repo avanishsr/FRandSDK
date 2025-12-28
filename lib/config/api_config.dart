@@ -8,8 +8,8 @@ class ApiConfig {
   // static const String socketBaseUrl = 'https://unheartily-porpoiselike-trudi.ngrok-free.dev';
   // static const String baseUrl = 'https://caryn-nasial-valeria.ngrok-free.dev';
 
-  static const String socketBaseUrl = 'http://117.203.243.199:4001';
-  static const String baseUrl = 'http://117.203.243.199:5000';
+  static const String socketBaseUrl = 'http://117.203.243.201:4001';
+  static const String baseUrl = 'http://117.203.243.201:5000';
   
   // FRS Configuration
   // TODO: Update these values from your environment or backend config

@@ -205,7 +205,8 @@ class _LoginPageState extends State<LoginPage> {
       return;
     }
 
-    if (_loginMethod == 'Aadhaar' && !RegExp(r'^\\d{12}\$').hasMatch(identifier)) {
+    // Aadhaar must be exactly 12 digits (0-9)
+    if (_loginMethod == 'Aadhaar' && !RegExp(r'^\d{12}$').hasMatch(identifier)) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Aadhaar number should be 12 digits')),
       );
