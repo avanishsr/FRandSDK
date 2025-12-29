@@ -149,7 +149,7 @@ class NotificationsService {
       // Get user data (works even when logged out - uses last logged-in user)
       final userData = await authService.getUserData();
       
-      // For unauthorized_detection, filter them out if they don't match the user
+      // For unauthorized_detection, apply strict filtering to only show detections for logged-in employee
       if (eventType == 'unauthorized_detection') {
         final attendeeType = (data['attendee_type']?.toString() ?? '').toLowerCase();
         final subjectName = data['subject_name']?.toString() ?? '';
@@ -172,6 +172,19 @@ class NotificationsService {
           return false;
         }
         
+        // Get logged-in employee ID for validation
+        final loggedInEmployeeId = userData['user_reference_id']?.toString() ?? 
+                                   userData['userReferenceId']?.toString() ??
+                                   userData['userEmpId']?.toString();
+        
+        // If no employee ID, filter out unauthorized detections (strict filtering)
+        if (loggedInEmployeeId == null || loggedInEmployeeId.isEmpty) {
+          if (kDebugMode) {
+            debugPrint('[NotificationsService] No employee ID found, filtering out unauthorized_detection');
+          }
+          return false;
+        }
+        
         // If unauthorized_detection has no attendee_type, filter it out
         if (attendeeType.isEmpty) {
           if (kDebugMode) {
@@ -179,6 +192,10 @@ class NotificationsService {
           }
           return false;
         }
+        
+        // For unauthorized_detection, we must verify it matches the logged-in employee
+        // Continue to the regular filtering logic below which will check employee matching
+        // This ensures consistent filtering logic across all event types
       }
       
       // If no user data, show all other notifications (fallback for first-time users)
@@ -310,7 +327,18 @@ class NotificationsService {
         return false;
       }
       
-      // For other attendee types (labour, etc.), show all for now
+      // For other attendee types (labour, etc.), for unauthorized_detection events,
+      // we should still filter them out if they don't match the logged-in employee
+      if (eventType == 'unauthorized_detection') {
+        // For unauthorized_detection with non-employee/visitor attendee_type, filter out
+        // (strict filtering - only show if explicitly matching the logged-in employee)
+        if (kDebugMode) {
+          debugPrint('[NotificationsService] ❌ Unauthorized detection with attendee_type "$attendeeType" (not employee/visitor) - filtering out for security');
+        }
+        return false;
+      }
+      
+      // For other attendee types in non-unauthorized events (labour, etc.), show all for now
       return true;
     } catch (e) {
       if (kDebugMode) {
