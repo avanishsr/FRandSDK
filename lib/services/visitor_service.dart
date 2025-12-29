@@ -717,9 +717,9 @@ class VisitorService {
 
   Future<String> downloadVisitorPass(String visitorId, String visitorName, {String? hostName, String? appointmentDate}) async {
     try {
-      // Visitor pass endpoint requires POST with body data
+      // Visitor pass V2 endpoint requires POST with body data
       final response = await http.post(
-        Uri.parse(ApiConfig.visitorsGeneratePass(visitorId)),
+        Uri.parse(ApiConfig.visitorsGeneratePassV2(visitorId)),
         headers: await AuthHeaders.jsonHeaders(),
         body: jsonEncode({
           if (hostName != null) 'hostName': hostName,

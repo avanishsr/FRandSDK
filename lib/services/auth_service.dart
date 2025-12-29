@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config/api_config.dart';
+import 'auth_headers.dart';
 
 class AuthService {
   static const String _tokenKey = 'auth_token';
@@ -187,6 +188,55 @@ class AuthService {
     // This allows notifications to be filtered based on last logged-in user
     // await prefs.remove(_userDataKey);
     await prefs.remove(_selectedRoleKey);
+  }
+
+  Future<void> changePassword({
+    required String employeeId,
+    required String newPassword,
+    required String confirmPassword,
+  }) async {
+    final uri = Uri.parse(ApiConfig.changePassword());
+    final headers = await AuthHeaders.jsonHeaders();
+    
+    final response = await http.post(
+      uri,
+      headers: headers,
+      body: jsonEncode({
+        'employee_id': employeeId,
+        'new_password': newPassword,
+        'confirm_password': confirmPassword,
+      }),
+    ).timeout(const Duration(seconds: 15));
+
+    Map<String, dynamic> data;
+    try {
+      data = jsonDecode(response.body) as Map<String, dynamic>;
+    } catch (e) {
+      throw Exception('Invalid response from server: ${response.body}');
+    }
+
+    if (response.statusCode != 200) {
+      String errorMessage = 'Password change failed';
+      if (data['message'] != null) {
+        errorMessage = data['message'].toString();
+      } else if (response.statusCode == 400) {
+        errorMessage = 'Invalid request. Please check your input.';
+      } else if (response.statusCode == 401) {
+        errorMessage = 'Session expired. Please login again.';
+        await logout();
+      } else if (response.statusCode == 404) {
+        errorMessage = 'Employee not found';
+      } else if (response.statusCode == 500) {
+        errorMessage = data['message'] ?? 'Server error. Please try again later.';
+      }
+      throw Exception(errorMessage);
+    }
+
+    // Check if response contains success message
+    if (data['message'] == null && response.statusCode == 200) {
+      // Some APIs might return success without explicit message
+      return;
+    }
   }
 }
 

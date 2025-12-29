@@ -6,7 +6,7 @@ class ApiConfig {
   
   // Socket.IO runs on port 4000 (local socket.io server for frontend)
   // static const String socketBaseUrl = 'https://unheartily-porpoiselike-trudi.ngrok-free.dev';
-  // static const String baseUrl = 'https://caryn-nasial-valeria.ngrok-free.dev';
+ // static const String baseUrl = 'https://caryn-nasial-valeria.ngrok-free.dev';
 
   static const String socketBaseUrl = 'http://117.203.243.201:4001';
   static const String baseUrl = 'http://117.203.243.201:5000';
@@ -85,6 +85,7 @@ class ApiConfig {
   static String employeeProfileUpdate(String id) => '$employeeBaseUrl/profile/update/$id';
   static String employeeUpdateStatus() => '$employeeBaseUrl/update-status';
   static String employeeUpdateActiveStatus() => '$employeeBaseUrl/update-active-status';
+  static String employeeGenerateIdCard(String employeeId) => '$employeeBaseUrl/generateEmployeeIdCard/${Uri.encodeComponent(employeeId)}';
   
   // Visitors endpoints
   static String visitorsCreate() => '$visitorsBaseUrl/create';
@@ -97,6 +98,7 @@ class ApiConfig {
       '$visitorsBaseUrl/createAppointment/$appointmentId';
   static String visitorsDelete(String id) => '$visitorsBaseUrl/delete/$id';
   static String visitorsGeneratePass(String visitorId) => '$visitorsBaseUrl/generateVisitorPass/${Uri.encodeComponent(visitorId)}';
+  static String visitorsGeneratePassV2(String visitorId) => '$visitorsBaseUrl/generatevisitorPassV2/${Uri.encodeComponent(visitorId)}';
   
   // Vehicle endpoints
   static String vehicleCreate() => '$vehicleBaseUrl/create';
@@ -199,7 +201,7 @@ class ApiConfig {
   static String rolesDetails(String id) => '$rolesBaseUrl/roles/$id';
   static String rolesUpdate(String id) => '$rolesBaseUrl/roles/update/$id';
   static String rolesDelete(String id) => '$rolesBaseUrl/roles/delete/$id';
-  static String changePassword() => '$rolesBaseUrl/change-password';
+  static String changePassword() => '$rolesBaseUrl/employees/change-password';
   
   // Aadhaar endpoints
   static String verifyAadhaar() => '$aadhaarBaseUrl/verify-aadhaar';

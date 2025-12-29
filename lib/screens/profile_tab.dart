@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as path;
+import 'package:open_filex/open_filex.dart';
 import 'home_tab.dart';
 import '../services/employee_service.dart';
 import '../services/auth_service.dart';
@@ -342,6 +343,20 @@ class _ProfileTabState extends State<ProfileTab> {
             ),
           ),
 
+          // Download ID Card Button
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: ElevatedButton.icon(
+              onPressed: _isLoading ? null : _handleDownloadIdCard,
+              icon: const Icon(Icons.badge_outlined),
+              label: const Text('Download ID Card'),
+              style: ElevatedButton.styleFrom(
+                minimumSize: const Size(double.infinity, 48),
+                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+              ),
+            ),
+          ),
+
           // Personal Information Card
           HomeCard(
             title: 'Personal Information',
@@ -453,6 +468,86 @@ class _ProfileTabState extends State<ProfileTab> {
         ],
       ),
     );
+  }
+
+  Future<void> _handleDownloadIdCard() async {
+    if (_employeeData == null) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Employee data not loaded')),
+      );
+      return;
+    }
+
+    // Use the MongoDB _id field which is what the backend expects
+    final employeeId = _employeeData!['_id']?.toString() ?? 
+                       _employeeData!['id']?.toString();
+    
+    // Debug: Print the employee ID being used
+    print('Downloading ID card for employee ID: $employeeId');
+    final employeeName = _employeeData!['employee_name'] ?? 'Employee';
+
+    if (employeeId == null) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Employee ID not found')),
+      );
+      return;
+    }
+
+    try {
+      if (!mounted) return;
+      
+      // Show loading indicator
+      showDialog(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => const Center(
+          child: Card(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CircularProgressIndicator(),
+                  SizedBox(height: 16),
+                  Text('Downloading ID card...'),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final filePath = await _employeeService.downloadEmployeeIdCard(
+        employeeId,
+        employeeName.toString(),
+      );
+      
+      if (!mounted) return;
+      Navigator.of(context).pop(); // Close loading dialog
+
+      final fileName = filePath.split(RegExp(r'[\\/]')).last;
+      final folderPath = filePath.replaceFirst(RegExp(r'[\\/]'+RegExp.escape(fileName)+r'$'), '');
+
+      // Show info + open the PDF so user can Save/Share from their viewer
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('ID card downloaded: $fileName\nFolder: $folderPath'),
+        ),
+      );
+
+      await OpenFilex.open(filePath);
+    } catch (e) {
+      if (!mounted) return;
+      Navigator.of(context).pop(); // Close loading dialog if still open
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to download ID card: ${e.toString()}'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
   }
 
   Future<void> _handleLogout() async {

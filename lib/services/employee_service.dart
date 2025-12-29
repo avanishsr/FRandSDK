@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
 import '../config/api_config.dart';
 import 'auth_headers.dart';
 import 'auth_service.dart';
@@ -54,6 +55,7 @@ class EmployeeService {
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
+        debugPrint('Employee details----------------------->: $data');
         if (data is Map<String, dynamic>) {
           return data;
         } else if (data is Map && data['data'] != null) {
@@ -614,5 +616,55 @@ class EmployeeService {
     }
 
     return response;
+  }
+
+  /// Download employee ID card
+  Future<String> downloadEmployeeIdCard(String employeeId, String employeeName) async {
+    try {
+      final url = ApiConfig.employeeGenerateIdCard(employeeId);
+      print('Downloading employee ID card from: $url');
+      
+      final response = await http.get(
+        Uri.parse(url),
+        headers: await AuthHeaders.jsonHeaders(),
+      );
+
+      if (response.statusCode == 200) {
+        // Use app-specific directory (no direct /Download write)
+        Directory baseDir;
+        if (Platform.isAndroid) {
+          baseDir = await getExternalStorageDirectory() ?? await getApplicationDocumentsDirectory();
+        } else {
+          baseDir = await getApplicationDocumentsDirectory();
+        }
+
+        final downloadsDir = Directory('${baseDir.path}/FRSecure/Passes');
+        if (!await downloadsDir.exists()) {
+          await downloadsDir.create(recursive: true);
+        }
+
+        // Create a safe filename
+        final safeEmployeeName = employeeName.replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_');
+        final fileName = '${safeEmployeeName}_employee_id_card.pdf';
+        final filePath = '${downloadsDir.path}/$fileName';
+
+        // Save the PDF file
+        final file = File(filePath);
+        await file.writeAsBytes(response.bodyBytes);
+
+        return filePath;
+      } else if (response.statusCode == 401) {
+        await _handleUnauthorized();
+        throw Exception('Session expired. Please login again.');
+      } else {
+        final errorBody = response.body.isNotEmpty ? response.body : 'Unknown error';
+        throw Exception('Failed to download employee ID card: ${response.statusCode} - $errorBody');
+      }
+    } catch (e) {
+      if (e.toString().contains('Exception:')) {
+        rethrow;
+      }
+      throw Exception('Error downloading employee ID card: $e');
+    }
   }
 }
