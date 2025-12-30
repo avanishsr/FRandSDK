@@ -289,13 +289,6 @@ class _ProfileTabState extends State<ProfileTab> {
                         color: Colors.white,
                       ),
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      employee['employee_id'] ?? 'N/A',
-                      style: AppTextStyles.subtitle(context).copyWith(
-                        color: Colors.white70,
-                      ),
-                    ),
                     const SizedBox(height: 12),
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -363,9 +356,9 @@ class _ProfileTabState extends State<ProfileTab> {
             child: Column(
               children: [
                 _ProfileInfoTile(
-                  icon: Icons.badge_outlined,
-                  label: 'Employee ID',
-                  value: employee['employee_id'] ?? 'N/A',
+                  icon: Icons.description_outlined,
+                  label: 'EPF/GPF Number',
+                  value: employee['cpf_gpf_no_id'] ?? 'N/A',
                 ),
                 const Divider(),
                 _ProfileInfoTile(
@@ -396,14 +389,6 @@ class _ProfileTabState extends State<ProfileTab> {
                   label: 'Email Address',
                   value: employee['email_address'] ?? 'N/A',
                 ),
-                if (employee['cpf_gpf_no_id'] != null) ...[
-                  const Divider(),
-                  _ProfileInfoTile(
-                    icon: Icons.description_outlined,
-                    label: 'EPF/GPF Number',
-                    value: employee['cpf_gpf_no_id'] ?? 'N/A',
-                  ),
-                ],
               ],
             ),
           ),

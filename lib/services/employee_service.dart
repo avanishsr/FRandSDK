@@ -621,10 +621,17 @@ class EmployeeService {
   /// Download employee ID card
   Future<String> downloadEmployeeIdCard(String employeeId, String employeeName) async {
     try {
-      final url = ApiConfig.employeeGenerateIdCard(employeeId);
-      print('Downloading employee ID card from: $url');
+      // Trim and clean the employee ID to avoid any whitespace issues
+      final cleanEmployeeId = employeeId.trim();
+      if (cleanEmployeeId.isEmpty) {
+        throw Exception('Employee ID cannot be empty');
+      }
       
-      final response = await http.get(
+      final url = ApiConfig.employeeGenerateIdCard(cleanEmployeeId);
+      print('Downloading employee ID card from: $url');
+      print('Employee ID used: $cleanEmployeeId');
+      
+      final response = await http.post(
         Uri.parse(url),
         headers: await AuthHeaders.jsonHeaders(),
       );
@@ -643,21 +650,61 @@ class EmployeeService {
           await downloadsDir.create(recursive: true);
         }
 
-        // Create a safe filename
-        final safeEmployeeName = employeeName.replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_');
-        final fileName = '${safeEmployeeName}_employee_id_card.pdf';
+        // Extract filename from Content-Disposition header (handles inline disposition)
+        // Backend format: inline; filename={employee_id}_ID_Card.pdf
+        String fileName;
+        final contentDisposition = response.headers['content-disposition'];
+        
+        if (contentDisposition != null && contentDisposition.contains('filename=')) {
+          // Extract filename from header (handles both inline and attachment)
+          final filenamePattern = RegExp(r'filename[^;=\n]*=([^;\n]*)');
+          final filenameMatch = filenamePattern.firstMatch(contentDisposition);
+          if (filenameMatch != null) {
+            String extractedName = filenameMatch.group(1) ?? '';
+            // Remove quotes if present (both single and double)
+            extractedName = extractedName.trim();
+            if (extractedName.startsWith('"') && extractedName.endsWith('"')) {
+              extractedName = extractedName.substring(1, extractedName.length - 1);
+            } else if (extractedName.startsWith("'") && extractedName.endsWith("'")) {
+              extractedName = extractedName.substring(1, extractedName.length - 1);
+            }
+            if (extractedName.isNotEmpty) {
+              fileName = extractedName;
+            } else {
+              // Fallback: Use backend format {employee_id}_ID_Card.pdf
+              fileName = '${cleanEmployeeId}_ID_Card.pdf';
+            }
+          } else {
+            // Fallback: Use backend format {employee_id}_ID_Card.pdf
+            fileName = '${cleanEmployeeId}_ID_Card.pdf';
+          }
+        } else {
+          // No Content-Disposition header, use backend format
+          fileName = '${cleanEmployeeId}_ID_Card.pdf';
+        }
+
+        // Ensure filename ends with .pdf
+        if (!fileName.toLowerCase().endsWith('.pdf')) {
+          fileName = '$fileName.pdf';
+        }
+
         final filePath = '${downloadsDir.path}/$fileName';
 
         // Save the PDF file
         final file = File(filePath);
         await file.writeAsBytes(response.bodyBytes);
 
+        print('ID card saved to: $filePath');
+        print('Filename: $fileName');
         return filePath;
       } else if (response.statusCode == 401) {
         await _handleUnauthorized();
         throw Exception('Session expired. Please login again.');
       } else {
         final errorBody = response.body.isNotEmpty ? response.body : 'Unknown error';
+        print('Error response status: ${response.statusCode}');
+        print('Error response body: $errorBody');
+        print('Request URL: $url');
         throw Exception('Failed to download employee ID card: ${response.statusCode} - $errorBody');
       }
     } catch (e) {

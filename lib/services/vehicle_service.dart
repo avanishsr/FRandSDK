@@ -92,10 +92,39 @@ class VehicleService {
       headers.remove('Content-Type');
       request.headers.addAll(headers);
       
+      // List of ObjectId fields that should never be sent as empty strings
+      // These fields cause CastError in backend if sent as empty strings
+      final objectIdFields = ['reference_id', 'host_Emp_id', 'contract_id', '_id'];
+      
+      // Filter and process fields
+      final filteredData = <String, dynamic>{};
       vehicleData.forEach((key, value) {
-        if (value != null) {
-          request.fields[key] = value.toString();
+        // For ObjectId fields: completely exclude if null or empty
+        // Backend defaults them to "" which causes CastError, so we must not send them
+        if (objectIdFields.contains(key)) {
+          if (value == null || 
+              (value is String && value.trim().isEmpty) ||
+              value.toString().trim().isEmpty) {
+            print('⚠️ Filtering out empty ObjectId field: $key');
+            return; // Don't include this field at all - backend will handle missing fields
+          }
         }
+        
+        // For other fields, only include non-null and non-empty values
+        if (value != null) {
+          final stringValue = value.toString().trim();
+          if (stringValue.isNotEmpty) {
+            filteredData[key] = value;
+          }
+        }
+      });
+      
+      print('📤 Sending vehicle data with ${filteredData.length} fields');
+      print('📤 Fields: ${filteredData.keys.toList()}');
+      
+      // Add filtered fields to request
+      filteredData.forEach((key, value) {
+        request.fields[key] = value.toString();
       });
       
       if (rcFile != null) {

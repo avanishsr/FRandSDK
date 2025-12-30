@@ -289,7 +289,7 @@ class _HomeTabState extends State<HomeTab> {
     final nameParts = employeeName.split(' ');
     final firstName = nameParts.isNotEmpty ? nameParts.first : employeeName;
     final lastName = nameParts.length > 1 ? nameParts.sublist(1).join(' ') : '';
-    final employeeId = _employeeData?['employee_id'] ?? 'N/A';
+    final epfGpfNumber = _employeeData?['cpf_gpf_no_id'] ?? 'N/A';
     final initials = _getInitials(employeeName);
     final presentDays = _monthSummary?['present_days'] ?? 0;
     final totalHours = _monthSummary?['total_hours'] ?? 0.0;
@@ -361,7 +361,7 @@ class _HomeTabState extends State<HomeTab> {
                           ],
                           const SizedBox(height: 4),
                           Text(
-                            '$employeeId • ${_departmentName ?? "N/A"}',
+                            '$epfGpfNumber • ${_departmentName ?? "N/A"}',
                             style: AppTextStyles.subtitle(context).copyWith(
                               color: Colors.white70,
                             ),

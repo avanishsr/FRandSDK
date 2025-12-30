@@ -9,6 +9,8 @@ import 'package:open_filex/open_filex.dart';
 
 import 'home_tab.dart';
 import '../services/vehicle_service.dart';
+import '../services/auth_service.dart';
+import '../services/employee_service.dart';
 import '../utils/app_text_styles.dart';
 
 final DateFormat _vehicleDateFormat = DateFormat('dd MMM yyyy');
@@ -1003,6 +1005,30 @@ class _AddVehicleSheetState extends State<AddVehicleSheet> {
 
     setState(() => _isSubmitting = true);
 
+    // Get employee ID from logged-in user
+    final authService = AuthService();
+    final userData = await authService.getUserData();
+    final employeeMongoId = userData?['user_reference_id']?.toString() ??
+        userData?['userReferenceId']?.toString() ??
+        userData?['userEmpId']?.toString();
+
+    // Get formatted employee_id (like EMP-016) for host_Emp_id
+    String? formattedEmployeeId;
+    String? employeeIdForReference;
+    
+    if (employeeMongoId != null && employeeMongoId.isNotEmpty) {
+      try {
+        final employeeService = EmployeeService();
+        final employeeDetails = await employeeService.getEmployeeDetails(employeeMongoId);
+        formattedEmployeeId = employeeDetails['employee_id']?.toString();
+        employeeIdForReference = employeeMongoId; // Use MongoDB ID for reference_id
+      } catch (e) {
+        print('⚠️ Failed to fetch employee details: $e');
+        // Fallback: use MongoDB ID if employee details fetch fails
+        employeeIdForReference = employeeMongoId;
+      }
+    }
+
     final payload = <String, dynamic>{
       'aadhaar_number': _aadhaarController.text.trim(),
       'vehicle_number': _vehicleNumberController.text.trim().toUpperCase(),
@@ -1017,6 +1043,15 @@ class _AddVehicleSheetState extends State<AddVehicleSheet> {
       'vehicle_driver_DL_number': _driverDlController.text.trim(),
       'vehicle_driver_DL_valid_upto': _dlExpiryDate?.toIso8601String(),
     };
+
+    // Add reference_id (MongoDB ObjectId) and host_Emp_id (formatted like EMP-016)
+    if (employeeIdForReference != null && employeeIdForReference.isNotEmpty) {
+      payload['reference_id'] = employeeIdForReference;
+    }
+    
+    if (formattedEmployeeId != null && formattedEmployeeId.isNotEmpty) {
+      payload['host_Emp_id'] = formattedEmployeeId;
+    }
 
     payload.removeWhere((key, value) => value == null || (value is String && value.isEmpty));
 
