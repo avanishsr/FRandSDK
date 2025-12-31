@@ -103,6 +103,7 @@ class ApiConfig {
   // Vehicle endpoints
   static String vehicleCreate() => '$vehicleBaseUrl/create';
   static String vehicleFetchRc() => '$vehicleBaseUrl/fetch-rc';
+  static String vehicleFetchDl(String role) => '$vehicleBaseUrl/fetch-dl/${Uri.encodeComponent(role)}';
   static String vehicleList(String role) =>
       '$vehicleBaseUrl/list/${Uri.encodeComponent(role)}';
   static String vehicleDetails(String id) => '$vehicleBaseUrl/$id';
@@ -110,7 +111,7 @@ class ApiConfig {
   static String vehicleDelete(String id) => '$vehicleBaseUrl/delete/$id';
   static String vehicleUpdateStatus() => '$vehicleBaseUrl/update-status';
   static String vehicleUpdateActiveStatus() => '$vehicleBaseUrl/update-active-status';
-  static String vehicleGeneratePass(String vehicleId) => '$vehicleBaseUrl/generateVehiclePass/${Uri.encodeComponent(vehicleId)}';
+  static String vehicleGeneratePass(String vehicleId) => '$vehicleBaseUrl/generateVehiclePassV2/${Uri.encodeComponent(vehicleId)}';
   
   // Contract endpoints
   static String contractCreate() => '$contractBaseUrl/create';

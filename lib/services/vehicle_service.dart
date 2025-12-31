@@ -76,6 +76,26 @@ class VehicleService {
     }
   }
 
+  Future<Map<String, dynamic>> fetchDlDetails(String role, Map<String, dynamic> dlData) async {
+    try {
+      final response = await http.post(
+        Uri.parse(ApiConfig.vehicleFetchDl(role)),
+        headers: await AuthHeaders.jsonHeaders(),
+        body: jsonEncode(dlData),
+      );
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        return Map<String, dynamic>.from(data);
+      } else if (response.statusCode == 401) {
+        await _handleUnauthorized();
+        throw Exception('Session expired. Please login again.');
+      }
+      throw Exception('Failed to fetch DL details: ${response.statusCode}');
+    } catch (e) {
+      throw Exception('Error fetching DL details: $e');
+    }
+  }
+
   Future<Map<String, dynamic>> createVehicle({
     required Map<String, dynamic> vehicleData,
     File? rcFile,
@@ -260,11 +280,25 @@ class VehicleService {
     }
   }
 
-  Future<String> downloadVehiclePass(String vehicleId, String vehicleNumber) async {
+  Future<String> downloadVehiclePass(
+    String vehicleId,
+    String vehicleNumber, {
+    required String userType,
+    String? referenceId,
+  }) async {
     try {
-      final response = await http.get(
+      // Prepare the payload
+      final payload = <String, dynamic>{
+        'user_type': userType,
+      };
+      if (referenceId != null && referenceId.isNotEmpty) {
+        payload['referenceId'] = referenceId;
+      }
+
+      final response = await http.post(
         Uri.parse(ApiConfig.vehicleGeneratePass(vehicleId)),
         headers: await AuthHeaders.jsonHeaders(),
+        body: jsonEncode(payload),
       );
 
       if (response.statusCode == 200) {

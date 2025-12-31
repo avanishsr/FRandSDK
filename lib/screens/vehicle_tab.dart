@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:gal/gal.dart';
 import 'package:intl/intl.dart';
 import 'package:open_filex/open_filex.dart';
@@ -14,6 +15,19 @@ import '../services/employee_service.dart';
 import '../utils/app_text_styles.dart';
 
 final DateFormat _vehicleDateFormat = DateFormat('dd MMM yyyy');
+
+class UpperCaseTextFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    return TextEditingValue(
+      text: newValue.text.toUpperCase(),
+      selection: newValue.selection,
+    );
+  }
+}
 
 class VehicleTab extends StatefulWidget {
   const VehicleTab({super.key});
@@ -253,7 +267,7 @@ class _VehicleTabState extends State<VehicleTab> {
                           ? () => _downloadQrCode(qrData, vehicleNumber)
                           : null,
                       onDownloadPass: isApproved && vehicleId != null
-                          ? () => _downloadVehiclePass(vehicleId, vehicleNumber)
+                          ? () => _downloadVehiclePass(vehicleId, vehicleNumber, vehicle)
                           : null,
                       onDelete: vehicle['_id'] != null
                           ? () => _confirmDelete(
@@ -676,7 +690,7 @@ class _VehicleTabState extends State<VehicleTab> {
     }
   }
 
-  Future<void> _downloadVehiclePass(String vehicleId, String vehicleNumber) async {
+  Future<void> _downloadVehiclePass(String vehicleId, String vehicleNumber, Map<String, dynamic> vehicle) async {
     try {
       if (!mounted) return;
       
@@ -701,7 +715,15 @@ class _VehicleTabState extends State<VehicleTab> {
         ),
       );
 
-      final filePath = await _vehicleService.downloadVehiclePass(vehicleId, vehicleNumber);
+      final userType = vehicle['user_type']?.toString() ?? 'employee';
+      final referenceId = vehicle['reference_id']?.toString();
+
+      final filePath = await _vehicleService.downloadVehiclePass(
+        vehicleId,
+        vehicleNumber,
+        userType: userType,
+        referenceId: referenceId,
+      );
       
       if (!mounted) return;
       Navigator.of(context).pop(); // Close loading dialog
@@ -918,7 +940,7 @@ class _AddVehicleSheetState extends State<AddVehicleSheet> {
   File? _additionalFile;
   bool _isSubmitting = false;
   bool _isFetchingRc = false;
-  bool _driverSameAsOwner = false;
+  bool _isFetchingDl = false;
 
   @override
   void dispose() {
@@ -959,9 +981,6 @@ class _AddVehicleSheetState extends State<AddVehicleSheet> {
 
           if (ownerName != null && ownerName.isNotEmpty) {
             _ownerNameController.text = ownerName;
-            if (_driverSameAsOwner) {
-              _driverNameController.text = ownerName;
-            }
           }
 
           if (rcExpiryRaw != null && rcExpiryRaw.isNotEmpty) {
@@ -991,6 +1010,62 @@ class _AddVehicleSheetState extends State<AddVehicleSheet> {
     } finally {
       if (mounted) {
         setState(() => _isFetchingRc = false);
+      }
+    }
+  }
+
+  Future<void> _fetchDlDetails() async {
+    final dlNumber = _driverDlController.text.trim().toUpperCase();
+    final aadhaarNumber = _aadhaarController.text.trim();
+    
+    if (dlNumber.isEmpty) {
+      _showSnack('Enter driver license number before fetching DL details');
+      return;
+    }
+    
+    if (aadhaarNumber.isEmpty) {
+      _showSnack('Enter Aadhaar number before fetching DL details');
+      return;
+    }
+
+    setState(() => _isFetchingDl = true);
+    try {
+      // Get current role
+      final authService = AuthService();
+      final userData = await authService.getUserData();
+      final roles = userData?['roles'];
+      String role = 'Employee';
+      if (roles is List && roles.isNotEmpty) {
+        role = roles.first.toString();
+      }
+      
+      final data = await widget.vehicleService.fetchDlDetails(role, {
+        'vehicleDriverDLNumber': dlNumber,
+        'aadhaarNumber': aadhaarNumber,
+      });
+      
+      if (!mounted) return;
+      if (data['success'] == true) {
+        setState(() {
+          _driverNameController.text = (data['vehicleDriverName'] ?? '').toString();
+          
+          final dlExpiryRaw = data['vehicleDriverDlExpiryDate']?.toString();
+          if (dlExpiryRaw != null && dlExpiryRaw.isNotEmpty) {
+            final parsed = DateTime.tryParse(dlExpiryRaw);
+            if (parsed != null) {
+              _dlExpiryDate = parsed;
+              _dlExpiryController.text = _vehicleDateFormat.format(parsed);
+            }
+          }
+        });
+      } else {
+        _showSnack(data['message']?.toString() ?? 'DL details not found. Please verify the DL number.');
+      }
+    } catch (e) {
+      _showSnack('Failed to fetch DL details: $e');
+    } finally {
+      if (mounted) {
+        setState(() => _isFetchingDl = false);
       }
     }
   }
@@ -1118,11 +1193,6 @@ class _AddVehicleSheetState extends State<AddVehicleSheet> {
     });
   }
 
-  void _syncDriverName() {
-    if (_driverSameAsOwner) {
-      _driverNameController.text = _ownerNameController.text;
-    }
-  }
 
   void _showSnack(String message) {
     ScaffoldMessenger.of(context).showSnackBar(
@@ -1229,16 +1299,30 @@ class _AddVehicleSheetState extends State<AddVehicleSheet> {
                 const SizedBox(height: 12),
                 TextFormField(
                   controller: _vehicleCategoryController,
-                  decoration: const InputDecoration(
+                  readOnly: true,
+                  style: TextStyle(color: Colors.grey[700]),
+                  decoration: InputDecoration(
                     labelText: 'Vehicle Category',
                     hintText: 'Car / Bike / Truck',
+                    hintStyle: TextStyle(color: Colors.grey[500]),
+                    filled: true,
+                    fillColor: Colors.grey[200],
+                    helperText: 'This field will be fetched from RC',
+                    helperStyle: TextStyle(color: Colors.grey[600], fontSize: 12),
                   ),
                 ),
                 const SizedBox(height: 12),
                 TextFormField(
                   controller: _rcNumberController,
-                  decoration: const InputDecoration(
+                  readOnly: true,
+                  style: TextStyle(color: Colors.grey[700]),
+                  decoration: InputDecoration(
                     labelText: 'RC Number',
+                    hintStyle: TextStyle(color: Colors.grey[500]),
+                    filled: true,
+                    fillColor: Colors.grey[200],
+                    helperText: 'This field will be fetched from RC',
+                    helperStyle: TextStyle(color: Colors.grey[600], fontSize: 12),
                   ),
                   validator: (value) {
                     if ((value ?? '').trim().isEmpty) {
@@ -1251,9 +1335,14 @@ class _AddVehicleSheetState extends State<AddVehicleSheet> {
                 TextFormField(
                   controller: _rcExpiryController,
                   readOnly: true,
-                  decoration: const InputDecoration(
+                  style: TextStyle(color: Colors.grey[700]),
+                  decoration: InputDecoration(
                     labelText: 'RC Valid Upto',
-                    suffixIcon: Icon(Icons.calendar_month),
+                    hintStyle: TextStyle(color: Colors.grey[500]),
+                    filled: true,
+                    fillColor: Colors.grey[200],
+                    helperText: 'This field will be fetched from RC',
+                    helperStyle: TextStyle(color: Colors.grey[600], fontSize: 12),
                   ),
                   validator: (value) {
                     if ((value ?? '').isEmpty) {
@@ -1261,11 +1350,6 @@ class _AddVehicleSheetState extends State<AddVehicleSheet> {
                     }
                     return null;
                   },
-                  onTap: () => _pickDate(
-                    controller: _rcExpiryController,
-                    onSelected: (date) => _rcExpiryDate = date,
-                    initialDate: _rcExpiryDate,
-                  ),
                 ),
                 const SizedBox(height: 24),
                 Text(
@@ -1275,30 +1359,50 @@ class _AddVehicleSheetState extends State<AddVehicleSheet> {
                 const SizedBox(height: 12),
                 TextFormField(
                   controller: _insuranceCompanyController,
-                  decoration: const InputDecoration(
+                  readOnly: true,
+                  style: TextStyle(color: Colors.grey[700]),
+                  decoration: InputDecoration(
                     labelText: 'Insurance Company',
+                    hintStyle: TextStyle(color: Colors.grey[500]),
+                    filled: true,
+                    fillColor: Colors.grey[200],
+                    helperText: 'This field will be fetched from RC',
+                    helperStyle: TextStyle(color: Colors.grey[600], fontSize: 12),
                   ),
                 ),
                 const SizedBox(height: 12),
                 TextFormField(
                   controller: _insurancePolicyController,
-                  decoration: const InputDecoration(
+                  readOnly: true,
+                  style: TextStyle(color: Colors.grey[700]),
+                  decoration: InputDecoration(
                     labelText: 'Insurance Policy Number',
+                    hintStyle: TextStyle(color: Colors.grey[500]),
+                    filled: true,
+                    fillColor: Colors.grey[200],
+                    helperText: 'This field will be fetched from RC',
+                    helperStyle: TextStyle(color: Colors.grey[600], fontSize: 12),
                   ),
                 ),
                 const SizedBox(height: 12),
                 TextFormField(
                   controller: _insuranceValidController,
                   readOnly: true,
-                  decoration: const InputDecoration(
+                  style: TextStyle(color: Colors.grey[700]),
+                  decoration: InputDecoration(
                     labelText: 'Insurance Valid Upto',
-                    suffixIcon: Icon(Icons.calendar_month),
+                    hintStyle: TextStyle(color: Colors.grey[500]),
+                    filled: true,
+                    fillColor: Colors.grey[200],
+                    helperText: 'This field will be fetched from RC',
+                    helperStyle: TextStyle(color: Colors.grey[600], fontSize: 12),
                   ),
-                  onTap: () => _pickDate(
-                    controller: _insuranceValidController,
-                    onSelected: (date) => _insuranceExpiryDate = date,
-                    initialDate: _insuranceExpiryDate,
-                  ),
+                  validator: (value) {
+                    if ((value ?? '').isEmpty) {
+                      return 'Select insurance expiry date';
+                    }
+                    return null;
+                  },
                 ),
                 const SizedBox(height: 24),
                 Text(
@@ -1308,8 +1412,15 @@ class _AddVehicleSheetState extends State<AddVehicleSheet> {
                 const SizedBox(height: 12),
                 TextFormField(
                   controller: _ownerNameController,
-                  decoration: const InputDecoration(
+                  readOnly: true,
+                  style: TextStyle(color: Colors.grey[700]),
+                  decoration: InputDecoration(
                     labelText: 'Owner Name',
+                    hintStyle: TextStyle(color: Colors.grey[500]),
+                    filled: true,
+                    fillColor: Colors.grey[200],
+                    helperText: 'This field will be fetched from RC',
+                    helperStyle: TextStyle(color: Colors.grey[600], fontSize: 12),
                   ),
                   validator: (value) {
                     if ((value ?? '').trim().isEmpty) {
@@ -1317,23 +1428,52 @@ class _AddVehicleSheetState extends State<AddVehicleSheet> {
                     }
                     return null;
                   },
-                  onChanged: (_) => _syncDriverName(),
                 ),
-                SwitchListTile.adaptive(
-                  contentPadding: EdgeInsets.zero,
-                  value: _driverSameAsOwner,
-                  title: const Text('Driver is same as owner'),
-                  onChanged: (value) {
-                    setState(() {
-                      _driverSameAsOwner = value;
-                      _syncDriverName();
-                    });
-                  },
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextFormField(
+                        controller: _driverDlController,
+                        textCapitalization: TextCapitalization.characters,
+                        inputFormatters: [
+                          UpperCaseTextFormatter(),
+                        ],
+                        decoration: const InputDecoration(
+                          labelText: 'Driver License Number *',
+                          hintText: 'Enter DL number',
+                        ),
+                        validator: (value) {
+                          if ((value ?? '').trim().isEmpty) {
+                            return 'DL number is required';
+                          }
+                          return null;
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    SizedBox(
+                      height: 48,
+                      child: FilledButton.tonalIcon(
+                        onPressed: _isFetchingDl ? null : _fetchDlDetails,
+                        icon: _isFetchingDl ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.search),
+                        label: const Text('Fetch DL'),
+                      ),
+                    ),
+                  ],
                 ),
+                const SizedBox(height: 12),
                 TextFormField(
                   controller: _driverNameController,
-                  decoration: const InputDecoration(
+                  readOnly: true,
+                  style: TextStyle(color: Colors.grey[700]),
+                  decoration: InputDecoration(
                     labelText: 'Driver Name',
+                    hintStyle: TextStyle(color: Colors.grey[500]),
+                    filled: true,
+                    fillColor: Colors.grey[200],
+                    helperText: 'This field will be fetched from DL',
+                    helperStyle: TextStyle(color: Colors.grey[600], fontSize: 12),
                   ),
                   validator: (value) {
                     if ((value ?? '').trim().isEmpty) {
@@ -1344,36 +1484,23 @@ class _AddVehicleSheetState extends State<AddVehicleSheet> {
                 ),
                 const SizedBox(height: 12),
                 TextFormField(
-                  controller: _driverDlController,
-                  decoration: const InputDecoration(
-                    labelText: 'Driver License Number',
-                  ),
-                  validator: (value) {
-                    if ((value ?? '').trim().isEmpty) {
-                      return 'DL number is required';
-                    }
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 12),
-                TextFormField(
                   controller: _dlExpiryController,
                   readOnly: true,
-                  decoration: const InputDecoration(
+                  style: TextStyle(color: Colors.grey[700]),
+                  decoration: InputDecoration(
                     labelText: 'DL Valid Upto',
-                    suffixIcon: Icon(Icons.calendar_month),
+                    hintStyle: TextStyle(color: Colors.grey[500]),
+                    filled: true,
+                    fillColor: Colors.grey[200],
+                    helperText: 'This field will be fetched from DL',
+                    helperStyle: TextStyle(color: Colors.grey[600], fontSize: 12),
                   ),
                   validator: (value) {
                     if ((value ?? '').isEmpty) {
-                      return 'Select DL expiry date';
+                      return 'DL expiry date is required';
                     }
                     return null;
                   },
-                  onTap: () => _pickDate(
-                    controller: _dlExpiryController,
-                    onSelected: (date) => _dlExpiryDate = date,
-                    initialDate: _dlExpiryDate,
-                  ),
                 ),
                 const SizedBox(height: 24),
                 Text(

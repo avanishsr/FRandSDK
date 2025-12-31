@@ -631,7 +631,7 @@ class EmployeeService {
       print('Downloading employee ID card from: $url');
       print('Employee ID used: $cleanEmployeeId');
       
-      final response = await http.post(
+      final response = await http.get(
         Uri.parse(url),
         headers: await AuthHeaders.jsonHeaders(),
       );

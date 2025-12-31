@@ -11,6 +11,7 @@ import 'home_tab.dart';
 import '../services/visitor_service.dart';
 import '../utils/app_text_styles.dart';
 import '../services/employee_service.dart';
+import '../services/auth_service.dart';
 import '../config/api_config.dart';
 
 final DateFormat _visitorDateFormat = DateFormat('dd MMM yyyy');
@@ -78,6 +79,7 @@ class _VisitorsTabState extends State<VisitorsTab> {
     try {
       final combined = <Map<String, dynamic>>[];
       final seenAppointments = <String>{};
+      // Load both active and inactive to get COMPLETED and NO SHOW appointments
       final statuses = ['active', 'inactive'];
 
       for (final status in statuses) {
@@ -96,6 +98,17 @@ class _VisitorsTabState extends State<VisitorsTab> {
           if (appointmentKey != null && seenAppointments.contains(appointmentKey)) {
             continue;
           }
+          
+          // Filter out soft-deleted appointments (appointment_status = "inactive")
+          // but keep COMPLETED and NO SHOW appointments
+          final appointment = visitor['latestAppointment'] ?? visitor['appointment'] ?? {};
+          final appointmentStatus = appointment['appointment_status']?.toString().toLowerCase();
+          
+          // Skip soft-deleted appointments (inactive status means deleted)
+          if (appointmentStatus == 'inactive') {
+            continue;
+          }
+          
           if (appointmentKey != null) {
             seenAppointments.add(appointmentKey);
           }
@@ -1131,10 +1144,14 @@ class _AddVisitorSheetState extends State<AddVisitorSheet> {
   final TextEditingController _purposeController = TextEditingController();
   final TextEditingController _startDateController = TextEditingController();
   final TextEditingController _expiryDateController = TextEditingController();
+  final TextEditingController _entryTimeController = TextEditingController();
+  final TextEditingController _exitTimeController = TextEditingController();
   final TextEditingController _hostEmployeeController = TextEditingController();
 
   DateTime? _startDate;
   DateTime? _expiryDate;
+  TimeOfDay? _entryTime;
+  TimeOfDay? _exitTime;
   File? _aadhaarPhoto;
   File? _selfiePhoto;
   String? _selectedEmployeeId;
@@ -1148,9 +1165,85 @@ class _AddVisitorSheetState extends State<AddVisitorSheet> {
   @override
   void initState() {
     super.initState();
+    // Initialize default times
+    _entryTime = const TimeOfDay(hour: 9, minute: 0);
+    _exitTime = const TimeOfDay(hour: 17, minute: 0);
+    _entryTimeController.text = _formatTime(_entryTime!);
+    _exitTimeController.text = _formatTime(_exitTime!);
+    
+    // Set logged-in employee as default host
+    _setDefaultHostEmployee();
+    
     if (_isEditing && widget.visitor != null) {
       _loadVisitorData(widget.visitor!);
     }
+  }
+  
+  Future<void> _setDefaultHostEmployee() async {
+    try {
+      final authService = AuthService();
+      final userData = await authService.getUserData();
+      final userReferenceId = userData?['user_reference_id']?.toString() ??
+          userData?['userReferenceId']?.toString() ??
+          userData?['userEmpId']?.toString();
+      
+      if (userReferenceId != null && userReferenceId.isNotEmpty) {
+        // Try to find the employee in the list by various identifiers
+        for (final emp in widget.employees) {
+          final empId = _employeeIdentifier(emp);
+          final empDbId = emp['_id']?.toString();
+          
+          // Match by employee_id, _id, or user_reference_id
+          if (empId == userReferenceId || 
+              empDbId == userReferenceId ||
+              emp['employee_id']?.toString() == userReferenceId) {
+            setState(() {
+              _selectedEmployeeId = empId ?? empDbId;
+              _hostEmployeeController.text = emp['employee_name'] ?? '';
+            });
+            return;
+          }
+        }
+        
+        // If not found in list, try to get employee details and use the ID
+        try {
+          final employeeDetails = await widget.employeeService.getEmployeeDetails(userReferenceId);
+          final employeeId = employeeDetails['employee_id']?.toString() ?? userReferenceId;
+          
+          // Try to find by employee_id in the list
+          for (final emp in widget.employees) {
+            if (emp['employee_id']?.toString() == employeeId ||
+                _employeeIdentifier(emp) == employeeId) {
+              setState(() {
+                _selectedEmployeeId = _employeeIdentifier(emp) ?? emp['_id']?.toString();
+                _hostEmployeeController.text = emp['employee_name'] ?? employeeDetails['employee_name'] ?? '';
+              });
+              return;
+            }
+          }
+          
+          // If still not found, set the employee_id directly
+          setState(() {
+            _selectedEmployeeId = employeeId;
+            _hostEmployeeController.text = employeeDetails['employee_name'] ?? '';
+          });
+        } catch (e) {
+          // If employee details fetch fails, just use the reference ID
+          setState(() {
+            _selectedEmployeeId = userReferenceId;
+          });
+        }
+      }
+    } catch (e) {
+      // Silently fail - user can still select manually
+      print('Failed to set default host employee: $e');
+    }
+  }
+  
+  String _formatTime(TimeOfDay time) {
+    final hour = time.hour.toString().padLeft(2, '0');
+    final minute = time.minute.toString().padLeft(2, '0');
+    return '$hour:$minute';
   }
 
   void _loadVisitorData(Map<String, dynamic> visitor) {
@@ -1173,6 +1266,9 @@ class _AddVisitorSheetState extends State<AddVisitorSheet> {
       try {
         _startDate = DateTime.parse(appointment['start_date'].toString());
         _startDateController.text = _visitorDateFormat.format(_startDate!);
+        // Extract time from start_date
+        _entryTime = TimeOfDay.fromDateTime(_startDate!);
+        _entryTimeController.text = _formatTime(_entryTime!);
       } catch (e) {
         // Ignore parse errors
       }
@@ -1182,9 +1278,55 @@ class _AddVisitorSheetState extends State<AddVisitorSheet> {
       try {
         _expiryDate = DateTime.parse(appointment['expiry_date'].toString());
         _expiryDateController.text = _visitorDateFormat.format(_expiryDate!);
+        // Extract time from expiry_date
+        _exitTime = TimeOfDay.fromDateTime(_expiryDate!);
+        _exitTimeController.text = _formatTime(_exitTime!);
       } catch (e) {
         // Ignore parse errors
       }
+    }
+    
+    // Load times from entry_time and exit_time fields if available
+    if (appointment['entry_time'] != null) {
+      try {
+        final timeStr = appointment['entry_time'].toString();
+        final parts = timeStr.split(':');
+        if (parts.length >= 2) {
+          _entryTime = TimeOfDay(
+            hour: int.parse(parts[0]),
+            minute: int.parse(parts[1]),
+          );
+          _entryTimeController.text = _formatTime(_entryTime!);
+        }
+      } catch (e) {
+        // Ignore parse errors
+      }
+    }
+    
+    if (appointment['exit_time'] != null) {
+      try {
+        final timeStr = appointment['exit_time'].toString();
+        final parts = timeStr.split(':');
+        if (parts.length >= 2) {
+          _exitTime = TimeOfDay(
+            hour: int.parse(parts[0]),
+            minute: int.parse(parts[1]),
+          );
+          _exitTimeController.text = _formatTime(_exitTime!);
+        }
+      } catch (e) {
+        // Ignore parse errors
+      }
+    }
+    
+    // Set defaults if times are not set
+    if (_entryTime == null) {
+      _entryTime = const TimeOfDay(hour: 9, minute: 0);
+      _entryTimeController.text = _formatTime(_entryTime!);
+    }
+    if (_exitTime == null) {
+      _exitTime = const TimeOfDay(hour: 17, minute: 0);
+      _exitTimeController.text = _formatTime(_exitTime!);
     }
   }
 
@@ -1197,6 +1339,8 @@ class _AddVisitorSheetState extends State<AddVisitorSheet> {
     _purposeController.dispose();
     _startDateController.dispose();
     _expiryDateController.dispose();
+    _entryTimeController.dispose();
+    _exitTimeController.dispose();
     _hostEmployeeController.dispose();
     super.dispose();
   }
@@ -1221,13 +1365,25 @@ class _AddVisitorSheetState extends State<AddVisitorSheet> {
     }
   }
 
-  DateTime _applyTimeToDate(DateTime date, {required int hour, int minute = 0}) =>
-      DateTime(date.year, date.month, date.day, hour, minute);
+  DateTime _applyTimeToDate(DateTime date, TimeOfDay? time) {
+    final hour = time?.hour ?? 9;
+    final minute = time?.minute ?? 0;
+    return DateTime(date.year, date.month, date.day, hour, minute);
+  }
 
   void _setStartDateFromPicker(DateTime date) {
-    _startDate = _applyTimeToDate(date, hour: 9);
+    final entryTime = _entryTime ?? const TimeOfDay(hour: 9, minute: 0);
+    _startDate = _applyTimeToDate(date, entryTime);
+    _startDateController.text = _visitorDateFormat.format(_startDate!);
+    
+    // Update expiry date if needed
     if (_expiryDate == null || !_expiryDate!.isAfter(_startDate!)) {
-      _expiryDate = _startDate!.add(const Duration(hours: 8));
+      final exitTime = _exitTime ?? const TimeOfDay(hour: 17, minute: 0);
+      _expiryDate = _applyTimeToDate(date, exitTime);
+      // If same day, ensure exit time is after entry time
+      if (_expiryDate!.isAtSameMomentAs(_startDate!) || !_expiryDate!.isAfter(_startDate!)) {
+        _expiryDate = _startDate!.add(const Duration(hours: 8));
+      }
       Future.microtask(() {
         if (_expiryDate != null) {
           _expiryDateController.text = _visitorDateFormat.format(_expiryDate!);
@@ -1237,17 +1393,42 @@ class _AddVisitorSheetState extends State<AddVisitorSheet> {
   }
 
   void _setEndDateFromPicker(DateTime date) {
-    final normalized = _applyTimeToDate(date, hour: 17);
+    final exitTime = _exitTime ?? const TimeOfDay(hour: 17, minute: 0);
+    final normalized = _applyTimeToDate(date, exitTime);
+    
     if (_startDate != null && !normalized.isAfter(_startDate!)) {
+      // If end date/time is not after start, adjust it
       _expiryDate = _startDate!.add(const Duration(hours: 8));
     } else {
       _expiryDate = normalized;
     }
-    Future.microtask(() {
-      if (_expiryDate != null) {
-        _expiryDateController.text = _visitorDateFormat.format(_expiryDate!);
-      }
-    });
+    
+    _expiryDateController.text = _visitorDateFormat.format(_expiryDate!);
+  }
+  
+  Future<void> _pickTime({
+    required TextEditingController controller,
+    required ValueChanged<TimeOfDay> onSelected,
+    TimeOfDay? initialTime,
+  }) async {
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: initialTime ?? const TimeOfDay(hour: 9, minute: 0),
+    );
+    if (picked != null) {
+      setState(() {
+        onSelected(picked);
+        controller.text = _formatTime(picked);
+        // Update the date with new time
+        if (controller == _entryTimeController && _startDate != null) {
+          _startDate = _applyTimeToDate(_startDate!, picked);
+          _startDateController.text = _visitorDateFormat.format(_startDate!);
+        } else if (controller == _exitTimeController && _expiryDate != null) {
+          _expiryDate = _applyTimeToDate(_expiryDate!, picked);
+          _expiryDateController.text = _visitorDateFormat.format(_expiryDate!);
+        }
+      });
+    }
   }
 
   Future<void> _pickImage(ImageSource source, {required ValueChanged<File> onPicked}) async {
@@ -1424,17 +1605,42 @@ class _AddVisitorSheetState extends State<AddVisitorSheet> {
       }
     }
 
+    // Combine dates with times
+    DateTime? startDateTime;
+    DateTime? expiryDateTime;
+    
+    if (_startDate != null) {
+      final entryTime = _entryTime ?? const TimeOfDay(hour: 9, minute: 0);
+      startDateTime = _applyTimeToDate(_startDate!, entryTime);
+    }
+    
+    if (_expiryDate != null) {
+      final exitTime = _exitTime ?? const TimeOfDay(hour: 17, minute: 0);
+      expiryDateTime = _applyTimeToDate(_expiryDate!, exitTime);
+    }
+    
     final payload = <String, dynamic>{
       'visitors': visitorsList,
       'purpose_of_visit': _purposeController.text.trim(),
-      'start_date': _startDate?.toIso8601String(),
-      'expiry_date': _expiryDate?.toIso8601String(),
+      'start_date': startDateTime?.toIso8601String(),
+      'expiry_date': expiryDateTime?.toIso8601String(),
     };
     
-    // Add host_Emp_id only if selected
-    if (_selectedEmployeeId != null && _selectedEmployeeId!.isNotEmpty) {
-      payload['host_Emp_id'] = _selectedEmployeeId;
+    // Add entry_time and exit_time as separate fields (HH:mm format)
+    if (_entryTime != null) {
+      payload['entry_time'] = _formatTime(_entryTime!);
     }
+    if (_exitTime != null) {
+      payload['exit_time'] = _formatTime(_exitTime!);
+    }
+    
+    // Add host_Emp_id (required field)
+    if (_selectedEmployeeId == null || _selectedEmployeeId!.isEmpty) {
+      _showSnack('Host employee is required');
+      setState(() => _isSubmitting = false);
+      return;
+    }
+    payload['host_Emp_id'] = _selectedEmployeeId;
 
     // Remove null/empty values only from top-level (not from visitor object)
     payload.removeWhere((key, value) => value == null || (value is String && value.isEmpty));
@@ -1519,19 +1725,65 @@ class _AddVisitorSheetState extends State<AddVisitorSheet> {
       );
     }
 
+    // If still no host ID, try to get logged-in employee
     if (hostId == null || hostId.isEmpty) {
-      _showSnack('Select a host employee to schedule another appointment.');
+      try {
+        final authService = AuthService();
+        final userData = await authService.getUserData();
+        final userReferenceId = userData?['user_reference_id']?.toString() ??
+            userData?['userReferenceId']?.toString() ??
+            userData?['userEmpId']?.toString();
+        
+        if (userReferenceId != null && userReferenceId.isNotEmpty) {
+          try {
+            final employeeDetails = await widget.employeeService.getEmployeeDetails(userReferenceId);
+            hostId = employeeDetails['employee_id']?.toString() ?? userReferenceId;
+          } catch (e) {
+            hostId = userReferenceId;
+          }
+        }
+      } catch (e) {
+        // Ignore errors
+      }
+    }
+
+    if (hostId == null || hostId.isEmpty) {
+      _showSnack('Host employee is required. Please select a host employee.');
       return false;
     }
 
+    // Combine dates with times
+    DateTime? startDateTime;
+    DateTime? expiryDateTime;
+    
+    if (_startDate != null) {
+      final entryTime = _entryTime ?? const TimeOfDay(hour: 9, minute: 0);
+      startDateTime = _applyTimeToDate(_startDate!, entryTime);
+    }
+    
+    if (_expiryDate != null) {
+      final exitTime = _exitTime ?? const TimeOfDay(hour: 17, minute: 0);
+      expiryDateTime = _applyTimeToDate(_expiryDate!, exitTime);
+    }
+    
     final appointmentPayload = <String, dynamic>{
       'purpose_of_visit': _purposeController.text.trim(),
-      'start_date': _startDate?.toIso8601String(),
-      'expiry_date': _expiryDate?.toIso8601String(),
+      'start_date': startDateTime?.toIso8601String(),
+      'expiry_date': expiryDateTime?.toIso8601String(),
       'host_Emp_id': hostId,
-    }..removeWhere(
-        (key, value) => value == null || (value is String && value.isEmpty),
-      );
+    };
+    
+    // Add entry_time and exit_time as separate fields (HH:mm format)
+    if (_entryTime != null) {
+      appointmentPayload['entry_time'] = _formatTime(_entryTime!);
+    }
+    if (_exitTime != null) {
+      appointmentPayload['exit_time'] = _formatTime(_exitTime!);
+    }
+    
+    appointmentPayload.removeWhere(
+      (key, value) => value == null || (value is String && value.isEmpty),
+    );
 
     try {
       await widget.visitorService.createVisitorAppointment(
@@ -1782,87 +2034,159 @@ class _AddVisitorSheetState extends State<AddVisitorSheet> {
                   },
                 ),
                 const SizedBox(height: 12),
-                TextFormField(
-                  controller: _startDateController,
-                  readOnly: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Visit Start Date *',
-                    suffixIcon: Icon(Icons.calendar_month),
-                  ),
-                  validator: (value) {
-                    if ((value ?? '').isEmpty) {
-                      return 'Select visit start date';
-                    }
-                    return null;
-                  },
-                  onTap: () => _pickDate(
-                    controller: _startDateController,
-                onSelected: (date) => _setStartDateFromPicker(date),
-                    initialDate: _startDate,
-                  ),
+                Row(
+                  children: [
+                    Expanded(
+                      flex: 2,
+                      child: TextFormField(
+                        controller: _startDateController,
+                        readOnly: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Visit Start Date *',
+                          suffixIcon: Icon(Icons.calendar_month),
+                        ),
+                        validator: (value) {
+                          if ((value ?? '').isEmpty) {
+                            return 'Select visit start date';
+                          }
+                          return null;
+                        },
+                        onTap: () => _pickDate(
+                          controller: _startDateController,
+                          onSelected: (date) => _setStartDateFromPicker(date),
+                          initialDate: _startDate,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: TextFormField(
+                        controller: _entryTimeController,
+                        readOnly: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Entry Time *',
+                          suffixIcon: Icon(Icons.access_time),
+                        ),
+                        validator: (value) {
+                          if ((value ?? '').isEmpty) {
+                            return 'Select entry time';
+                          }
+                          return null;
+                        },
+                        onTap: () => _pickTime(
+                          controller: _entryTimeController,
+                          onSelected: (time) {
+                            setState(() {
+                              _entryTime = time;
+                              if (_startDate != null) {
+                                _startDate = _applyTimeToDate(_startDate!, time);
+                                _startDateController.text = _visitorDateFormat.format(_startDate!);
+                              }
+                            });
+                          },
+                          initialTime: _entryTime ?? const TimeOfDay(hour: 9, minute: 0),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 12),
-                TextFormField(
-                  controller: _expiryDateController,
-                  readOnly: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Visit End Date *',
-                    suffixIcon: Icon(Icons.calendar_month),
-                  ),
-                  validator: (value) {
-                    if ((value ?? '').isEmpty) {
-                      return 'Select visit end date';
-                    }
-                  if (_startDate != null &&
-                      _expiryDate != null &&
-                      !_expiryDate!.isAfter(_startDate!)) {
-                    return 'End date must be after start date';
-                    }
-                    return null;
-                  },
-                  onTap: () => _pickDate(
-                    controller: _expiryDateController,
-                  onSelected: (date) => _setEndDateFromPicker(date),
-                    initialDate: _expiryDate ?? _startDate,
-                    firstDate: _startDate,
-                  ),
+                Row(
+                  children: [
+                    Expanded(
+                      flex: 2,
+                      child: TextFormField(
+                        controller: _expiryDateController,
+                        readOnly: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Visit End Date *',
+                          suffixIcon: Icon(Icons.calendar_month),
+                        ),
+                        validator: (value) {
+                          if ((value ?? '').isEmpty) {
+                            return 'Select visit end date';
+                          }
+                          if (_startDate != null &&
+                              _expiryDate != null &&
+                              !_expiryDate!.isAfter(_startDate!)) {
+                            return 'End date must be after start date';
+                          }
+                          return null;
+                        },
+                        onTap: () => _pickDate(
+                          controller: _expiryDateController,
+                          onSelected: (date) => _setEndDateFromPicker(date),
+                          initialDate: _expiryDate ?? _startDate,
+                          firstDate: _startDate,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: TextFormField(
+                        controller: _exitTimeController,
+                        readOnly: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Exit Time *',
+                          suffixIcon: Icon(Icons.access_time),
+                        ),
+                        validator: (value) {
+                          if ((value ?? '').isEmpty) {
+                            return 'Select exit time';
+                          }
+                          return null;
+                        },
+                        onTap: () => _pickTime(
+                          controller: _exitTimeController,
+                          onSelected: (time) {
+                            setState(() {
+                              _exitTime = time;
+                              if (_expiryDate != null) {
+                                _expiryDate = _applyTimeToDate(_expiryDate!, time);
+                                _expiryDateController.text = _visitorDateFormat.format(_expiryDate!);
+                              }
+                            });
+                          },
+                          initialTime: _exitTime ?? const TimeOfDay(hour: 17, minute: 0),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String?>(
                   value: _selectedEmployeeId,
                   decoration: const InputDecoration(
-                    labelText: 'Host Employee',
-                    hintText: 'Select host employee (optional)',
+                    labelText: 'Host Employee *',
+                    hintText: 'Select host employee',
                   ),
-                  items: [
-                    const DropdownMenuItem<String?>(
-                      value: null,
-                      child: Text('None'),
-                    ),
-                    ...widget.employees
-                        .map((emp) {
-                          final value = _employeeIdentifier(emp);
-                          if (value == null) return null;
-                          final displayName = emp['employee_name'] ?? value;
-                          return DropdownMenuItem<String?>(
-                            value: value,
-                            child: Text(displayName),
-                          );
-                        })
-                        .whereType<DropdownMenuItem<String?>>(),
-                  ],
+                  validator: (value) {
+                    if (value == null || value.isEmpty) {
+                      return 'Host employee is required';
+                    }
+                    return null;
+                  },
+                  items: widget.employees
+                      .map((emp) {
+                        final value = _employeeIdentifier(emp);
+                        if (value == null) return null;
+                        final displayName = emp['employee_name'] ?? value;
+                        return DropdownMenuItem<String?>(
+                          value: value,
+                          child: Text(displayName),
+                        );
+                      })
+                      .whereType<DropdownMenuItem<String?>>()
+                      .toList(),
                   onChanged: (value) {
+                    if (value == null) return;
                     setState(() {
                       _selectedEmployeeId = value;
-                      if (value == null) {
-                        _hostEmployeeController.clear();
-                        return;
-                      }
-                        final emp = widget.employees.firstWhere(
+                      final emp = widget.employees.firstWhere(
                         (e) => _employeeIdentifier(e) == value,
                         orElse: () => <String, dynamic>{},
-                        );
-                        _hostEmployeeController.text = emp['employee_name'] ?? '';
+                      );
+                      _hostEmployeeController.text = emp['employee_name'] ?? '';
                     });
                   },
                 ),
