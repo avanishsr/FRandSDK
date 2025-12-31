@@ -815,14 +815,9 @@ class _ProfileTabState extends State<ProfileTab> {
         if (mounted) {
           final otpResult = await _showOtpDialog(referenceId, aadhaarNumber);
           
+          // Success message is already shown in the dialog, just refresh data
           if (otpResult == true && mounted) {
-            // Verification successful
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('Aadhaar verified successfully!'),
-                backgroundColor: Colors.green,
-              ),
-            );
+            // Data refresh is handled in _onVerified method
           }
         }
       } else {
@@ -969,10 +964,29 @@ class _ProfileTabState extends State<ProfileTab> {
                         final photo = response['photo'];
                         if (photo != null && mounted) {
                           _onVerified(photo);
-                        }
-                        if (mounted) {
+                          // Show success message
+                          ScaffoldMessenger.of(dialogContext).showSnackBar(
+                            const SnackBar(
+                              content: Text('Aadhaar verified successfully!'),
+                              backgroundColor: Colors.green,
+                            ),
+                          );
+                          // Close dialog and return success
                           Navigator.of(dialogContext).pop(true);
+                        } else {
+                          if (mounted) {
+                            ScaffoldMessenger.of(dialogContext).showSnackBar(
+                              const SnackBar(
+                                content: Text('Verification successful but photo not received'),
+                                backgroundColor: Colors.orange,
+                              ),
+                            );
+                            Navigator.of(dialogContext).pop(true);
+                          }
                         }
+                        setDialogState(() {
+                          isVerifying = false;
+                        });
                       } else {
                         final errorMessage = response['message'] ?? 
                                            'Invalid OTP. Please try again.';
@@ -1021,6 +1035,8 @@ class _ProfileTabState extends State<ProfileTab> {
       _aadhaarVerified = true;
       _aadhaarPhoto = photo;
     });
+    // Refresh employee data to get updated Aadhaar verification status
+    _fetchEmployeeData();
   }
 }
 
