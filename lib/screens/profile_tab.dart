@@ -1153,97 +1153,59 @@ class _ThreePhotoUploadSectionState extends State<_ThreePhotoUploadSection> {
 
       if (!mounted) return;
       
-      // Check if data reached FRS server by checking for frs_id
-      final frsId = result['frs_id'];
-      final results = result['results'] as Map<String, dynamic>?;
+      // New response format: { success, frs_id, photo_match_status, similarity_score, message }
+      final success = result['success'] ?? false;
+      final photoMatchStatus = result['photo_match_status'] ?? 'pending';
+      final similarityScore = result['similarity_score'] ?? 0.0;
+      final message = result['message'] ?? 'Upload completed';
       
-      // Check if any of the results contain frs_id
-      bool dataReachedFrs = false;
-      if (frsId != null && frsId.toString().isNotEmpty) {
-        dataReachedFrs = true;
-      } else if (results != null) {
-        // Check individual results for frs_id
-        for (final resultEntry in results.values) {
-          if (resultEntry is Map) {
-            final resultFrsId = resultEntry['frs_id']?.toString() ?? 
-                              resultEntry['data']?['frs_id']?.toString();
-            if (resultFrsId != null && resultFrsId.isNotEmpty) {
-              dataReachedFrs = true;
-              break;
-            }
-          }
-        }
-      }
+      // Clear photos after upload attempt
+      setState(() {
+        _frontPhoto = null;
+        _leftPhoto = null;
+        _rightPhoto = null;
+      });
       
-      // If data reached FRS server, show success message and ignore errors
-      if (dataReachedFrs) {
-        // Count how many photos were actually uploaded
-        final uploadedCount = results?.length ?? 0;
-        final message = uploadedCount == 3 
-            ? 'images uploaded successfully!'
-            : 'image(s) uploaded successfully!';
-        
-        // Clear photos after successful upload
-        setState(() {
-          _frontPhoto = null;
-          _leftPhoto = null;
-          _rightPhoto = null;
-        });
-        
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(message),
-            backgroundColor: Colors.green,
-            duration: const Duration(seconds: 4),
-          ),
-        );
-      } else {
-        // If data didn't reach FRS, show error
-        final successCount = result['success_count'] ?? 0;
-        final errorCount = result['error_count'] ?? 0;
-        final totalCount = result['total_count'] ?? 0;
-        final errors = result['errors'] as Map<String, String>?;
-        
-        String message;
-        Color backgroundColor;
-        
-        if (errorCount == 0 && successCount > 0) {
-          // All successful but no FRS ID (shouldn't happen, but handle it)
-          message = 'All $successCount photo(s) uploaded successfully!';
+      // Determine message and color based on response
+      String displayMessage;
+      Color backgroundColor;
+      
+      if (success) {
+        // Upload was successful
+        if (photoMatchStatus == 'match') {
+          displayMessage = 'Selfies uploaded and verified successfully!\n'
+              'Similarity score: ${(similarityScore * 100).toStringAsFixed(1)}%';
           backgroundColor = Colors.green;
-          
-          // Clear photos after successful upload
-          setState(() {
-            _frontPhoto = null;
-            _leftPhoto = null;
-            _rightPhoto = null;
-          });
-        } else if (successCount > 0 && errorCount > 0) {
-          // Partial success
-          final errorDetails = errors?.entries
-              .map((e) => '${e.key}: ${e.value.split('Exception: ').last}')
-              .join('\n') ?? '';
-          message = '$successCount of $totalCount photo(s) uploaded successfully.\n'
-              'Failed: ${errors?.keys.join(', ') ?? 'unknown'}\n'
-              '$errorDetails';
+        } else if (photoMatchStatus == 'non_match') {
+          displayMessage = 'Selfies uploaded but verification failed.\n'
+              'Similarity score: ${(similarityScore * 100).toStringAsFixed(1)}%\n'
+              '$message';
           backgroundColor = Colors.orange;
         } else {
-          // All failed
-          final errorDetails = errors?.values
-              .map((e) => e.split('Exception: ').last)
-              .join('\n') ?? 'Unknown error';
-          message = 'Failed to upload photos:\n$errorDetails';
+          // pending status
+          displayMessage = message.isNotEmpty ? message : 'Selfies uploaded successfully!';
+          backgroundColor = Colors.green;
+        }
+      } else {
+        // Upload failed or verification failed
+        if (photoMatchStatus == 'non_match') {
+          displayMessage = 'Selfies do not match with existing photos.\n'
+              'Similarity score: ${(similarityScore * 100).toStringAsFixed(1)}%\n'
+              '$message';
+          backgroundColor = Colors.red;
+        } else {
+          displayMessage = message.isNotEmpty ? message : 'Failed to upload selfies';
           backgroundColor = Colors.red;
         }
-        
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(message),
-            backgroundColor: backgroundColor,
-            duration: Duration(seconds: errorCount > 0 ? 6 : 4),
-          ),
-        );
       }
+      
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(displayMessage),
+          backgroundColor: backgroundColor,
+          duration: Duration(seconds: photoMatchStatus == 'non_match' ? 6 : 4),
+        ),
+      );
     } catch (e) {
       if (!mounted) return;
       

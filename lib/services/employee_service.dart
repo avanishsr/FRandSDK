@@ -513,7 +513,7 @@ class EmployeeService {
   }
 
   /// Upload three selfies (front, left, right) for employee
-  /// Uses /upload-selfie route one by one for each photo
+  /// Uses /employeeupload-selfies route to upload all photos together in a single request
   Future<Map<String, dynamic>> uploadEmployeeSelfies({
     required String aadhaarNumber,
     File? frontPhoto,
@@ -524,98 +524,110 @@ class EmployeeService {
       throw Exception('At least one selfie (front, left, or right) is required');
     }
 
-    final results = <String, dynamic>{};
-    final errors = <String, String>{};
-    String? frsId;
-
-    // Determine upload order: front first (as it's typically the primary photo)
-    final uploadQueue = <MapEntry<String, File>>[];
-    if (frontPhoto != null) {
-      uploadQueue.add(MapEntry('front', frontPhoto));
-    }
-    if (leftPhoto != null) {
-      uploadQueue.add(MapEntry('left', leftPhoto));
-    }
-    if (rightPhoto != null) {
-      uploadQueue.add(MapEntry('right', rightPhoto));
-    }
-
-    // Upload photos sequentially using /upload-selfie route
-    for (int i = 0; i < uploadQueue.length; i++) {
-      final entry = uploadQueue[i];
-      final photoType = entry.key;
-      final photo = entry.value;
-
-      try {
-        // Add a small delay between uploads to ensure backend has time to process
-        if (i > 0) {
-          await Future.delayed(const Duration(milliseconds: 1000));
-        }
-
-        print('Uploading $photoType photo (${i + 1}/${uploadQueue.length}) via /upload-selfie route');
-        
-        final result = await uploadSingleSelfie(
-          aadhaarNumber: aadhaarNumber,
-          photo: photo,
-          photoType: photoType,
-        );
-        results[photoType] = result;
-
-        // Extract FRS ID from response - check multiple possible locations
-        if (frsId == null) {
-          // Check various possible locations for frs_id
-          frsId = result['frs_id']?.toString() ?? 
-                  result['data']?['frs_id']?.toString() ??
-                  result['employee_frs_id']?.toString() ??
-                  result['data']?['employee_frs_id']?.toString();
-          
-          // Also check if result contains nested data with FRS-related keys
-          if (frsId == null) {
-            for (final key in result.keys) {
-              if (key.toString().toLowerCase().contains('frs')) {
-                final value = result[key];
-                if (value != null && value.toString().isNotEmpty) {
-                  frsId = value.toString();
-                  break;
-                }
-              }
-            }
-          }
-          
-          if (frsId != null && frsId.isNotEmpty) {
-            print('FRS ID obtained from $photoType upload: $frsId');
-          }
-        }
-        
-        print('Successfully uploaded $photoType photo');
-      } catch (e) {
-        errors[photoType] = e.toString();
-        print('Error uploading $photoType: $e');
+    try {
+      final request = http.MultipartRequest(
+        'POST',
+        Uri.parse(ApiConfig.uploadEmployeeSelfies()),
+      );
+      
+      final headers = await AuthHeaders.jsonHeaders();
+      headers.remove('Content-Type');
+      request.headers.addAll(headers);
+      
+      // Add aadhaar number to request fields
+      request.fields['aadhaarNumber'] = aadhaarNumber;
+      
+      // Add photos with correct field names: front, left, right
+      if (frontPhoto != null && await frontPhoto.exists()) {
+        request.files.add(await http.MultipartFile.fromPath(
+          'front',
+          frontPhoto.path,
+        ));
       }
+      
+      if (leftPhoto != null && await leftPhoto.exists()) {
+        request.files.add(await http.MultipartFile.fromPath(
+          'left',
+          leftPhoto.path,
+        ));
+      }
+      
+      if (rightPhoto != null && await rightPhoto.exists()) {
+        request.files.add(await http.MultipartFile.fromPath(
+          'right',
+          rightPhoto.path,
+        ));
+      }
+      
+      print('Uploading selfies to /employeeupload-selfies endpoint');
+      print('Front photo: ${frontPhoto != null ? "provided" : "not provided"}');
+      print('Left photo: ${leftPhoto != null ? "provided" : "not provided"}');
+      print('Right photo: ${rightPhoto != null ? "provided" : "not provided"}');
+      
+      final streamedResponse = await request.send();
+      final response = await http.Response.fromStream(streamedResponse);
+      
+      // Log response for debugging
+      print('Upload selfies response status: ${response.statusCode}');
+      print('Upload selfies response body: ${response.body}');
+      
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        
+        // Check if the response indicates actual success
+        if (data is Map) {
+          // Check for success field in response
+          if (data['success'] == false) {
+            final errorMsg = data['message'] ?? 
+                           data['error'] ?? 
+                           'Upload failed on server';
+            throw Exception(errorMsg);
+          }
+          
+          // Return the response data with all fields
+          return Map<String, dynamic>.from(data);
+        }
+        return Map<String, dynamic>.from(data);
+      } else if (response.statusCode == 401) {
+        await _handleUnauthorized();
+        throw Exception('Session expired. Please login again.');
+      } else if (response.statusCode == 400 || response.statusCode == 404 || response.statusCode == 409) {
+        // Handle client errors (400, 404, 409) - these have meaningful error messages
+        String errorMessage = 'Failed to upload selfies: ${response.statusCode}';
+        try {
+          final errorBody = jsonDecode(response.body);
+          if (errorBody is Map) {
+            errorMessage = errorBody['message'] ??
+                errorBody['error'] ??
+                errorBody['errors']?.toString() ??
+                errorMessage;
+          }
+        } catch (_) {
+          if (response.body.isNotEmpty) {
+            errorMessage = '$errorMessage\n${response.body}';
+          }
+        }
+        throw Exception(errorMessage);
+      } else {
+        String errorMessage = 'Failed to upload selfies: ${response.statusCode}';
+        try {
+          final errorBody = jsonDecode(response.body);
+          if (errorBody is Map) {
+            errorMessage = errorBody['message'] ??
+                errorBody['error'] ??
+                errorBody['errors']?.toString() ??
+                errorMessage;
+          }
+        } catch (_) {
+          if (response.body.isNotEmpty) {
+            errorMessage = '$errorMessage\n${response.body}';
+          }
+        }
+        throw Exception(errorMessage);
+      }
+    } catch (e) {
+      throw Exception('Error uploading selfies: $e');
     }
-
-    // Return combined results
-    final response = <String, dynamic>{
-      'results': results,
-      'errors': errors,
-      'success_count': results.length,
-      'error_count': errors.length,
-      'total_count': results.length + errors.length,
-      'frs_id': frsId,
-    };
-
-    // If all failed, throw an error
-    if (results.isEmpty && errors.isNotEmpty) {
-      throw Exception('All uploads failed: ${errors.values.join('; ')}');
-    }
-
-    // If some failed, include warnings
-    if (errors.isNotEmpty) {
-      response['has_partial_errors'] = true;
-      response['warning'] = 'Some photos failed to upload: ${errors.keys.join(', ')}';
-    }
-
-    return response;
   }
 
   /// Download employee ID card
