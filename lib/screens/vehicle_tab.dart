@@ -281,28 +281,30 @@ class _VehicleTabState extends State<VehicleTab> {
             ],
           ),
         ),
-        Positioned(
-          bottom: 24,
-          right: 16,
-          child: FloatingActionButton.extended(
-            heroTag: "vehicle_fab",
-            onPressed: () {
-              // Frontend guard: max 2 vehicles per employee
-              if (_vehicles.length >= 2) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content:
-                        Text('You can register a maximum of 2 vehicles.'),
-                  ),
-                );
-                return;
-              }
-              _openAddVehicleSheet();
-            },
-            icon: const Icon(Icons.add),
-            label: const Text('Add Vehicle'),
+        // Only show FAB when there are vehicles
+        if (_vehicles.isNotEmpty)
+          Positioned(
+            bottom: 24,
+            right: 16,
+            child: FloatingActionButton.extended(
+              heroTag: "vehicle_fab",
+              onPressed: () {
+                // Frontend guard: max 2 vehicles per employee
+                if (_vehicles.length >= 2) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content:
+                          Text('You can register a maximum of 2 vehicles.'),
+                    ),
+                  );
+                  return;
+                }
+                _openAddVehicleSheet();
+              },
+              icon: const Icon(Icons.add),
+              label: const Text('Add Vehicle'),
+            ),
           ),
-        ),
         if (_isDeleting)
           const Positioned.fill(
             child: ColoredBox(

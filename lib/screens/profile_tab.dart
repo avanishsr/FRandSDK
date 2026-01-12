@@ -1077,6 +1077,66 @@ class _ThreePhotoUploadSectionState extends State<_ThreePhotoUploadSection> {
   File? _leftPhoto;
   File? _rightPhoto;
   bool _isUploading = false;
+  bool _isLoading = true;
+  
+  // Store existing photos from database (base64 strings)
+  String? _existingFrontPhoto;
+  String? _existingLeftPhoto;
+  String? _existingRightPhoto;
+  
+  @override
+  void initState() {
+    super.initState();
+    _loadExistingPhotos();
+  }
+  
+  Future<void> _loadExistingPhotos() async {
+    try {
+      setState(() => _isLoading = true);
+      
+      // Get current user's employee ID
+      final authService = AuthService();
+      final userData = await authService.getUserData();
+      final employeeId = userData?['user_reference_id']?.toString() ??
+          userData?['userReferenceId']?.toString() ??
+          userData?['userEmpId']?.toString();
+
+      if (employeeId == null || employeeId.isEmpty) {
+        setState(() => _isLoading = false);
+        return;
+      }
+
+      // Fetch employee details to get existing photos
+      final employeeDetails = await widget.employeeService.getEmployeeDetails(employeeId);
+      
+      // Extract photos from employee_selfie_photos object
+      final selfiePhotos = employeeDetails['employee_selfie_photos'];
+      if (selfiePhotos is Map) {
+        setState(() {
+          _existingFrontPhoto = selfiePhotos['front']?.toString();
+          _existingLeftPhoto = selfiePhotos['left']?.toString();
+          _existingRightPhoto = selfiePhotos['right']?.toString();
+          
+          // Only set if not empty
+          if (_existingFrontPhoto != null && _existingFrontPhoto!.isEmpty) {
+            _existingFrontPhoto = null;
+          }
+          if (_existingLeftPhoto != null && _existingLeftPhoto!.isEmpty) {
+            _existingLeftPhoto = null;
+          }
+          if (_existingRightPhoto != null && _existingRightPhoto!.isEmpty) {
+            _existingRightPhoto = null;
+          }
+        });
+      }
+    } catch (e) {
+      debugPrint('Error loading existing photos: $e');
+    } finally {
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
+    }
+  }
 
   Future<void> _pickPhoto(String type) async {
     try {
@@ -1177,12 +1237,17 @@ class _ThreePhotoUploadSectionState extends State<_ThreePhotoUploadSection> {
       final similarityScore = result['similarity_score'] ?? 0.0;
       final message = result['message'] ?? 'Upload completed';
       
-      // Clear photos after upload attempt
+      // Clear selected photos after upload attempt
       setState(() {
         _frontPhoto = null;
         _leftPhoto = null;
         _rightPhoto = null;
       });
+      
+      // Reload existing photos from database after successful upload
+      if (success) {
+        await _loadExistingPhotos();
+      }
       
       // Determine message and color based on response
       String displayMessage;
@@ -1255,18 +1320,23 @@ class _ThreePhotoUploadSectionState extends State<_ThreePhotoUploadSection> {
     required String instruction,
     required IconData icon,
     File? photo,
+    String? existingPhoto,
+    required bool allPhotosUploaded,
   }) {
+    // Determine if photo exists (either newly selected or from database)
+    final hasPhoto = photo != null || (existingPhoto != null && existingPhoto.isNotEmpty);
+    
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         border: Border.all(
-          color: photo != null
+          color: hasPhoto
               ? Theme.of(context).colorScheme.primary
               : Colors.grey.shade300,
-          width: photo != null ? 2 : 1,
+          width: hasPhoto ? 2 : 1,
         ),
         borderRadius: BorderRadius.circular(12),
-        color: photo != null
+        color: hasPhoto
             ? Theme.of(context).colorScheme.primaryContainer.withOpacity(0.1)
             : null,
       ),
@@ -1284,11 +1354,45 @@ class _ThreePhotoUploadSectionState extends State<_ThreePhotoUploadSection> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      label,
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                            fontWeight: FontWeight.bold,
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            label,
+                            style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                                  fontWeight: FontWeight.bold,
+                                ),
                           ),
+                        ),
+                        if (hasPhoto && existingPhoto != null && existingPhoto.isNotEmpty)
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: Colors.green.withOpacity(0.2),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: Colors.green, width: 1),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.check_circle,
+                                  size: 12,
+                                  color: Colors.green,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  'Uploaded',
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.green,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
                     ),
                     const SizedBox(height: 4),
                     Text(
@@ -1313,41 +1417,126 @@ class _ThreePhotoUploadSectionState extends State<_ThreePhotoUploadSection> {
                 borderRadius: BorderRadius.circular(8),
                 border: Border.all(color: Colors.grey.shade300),
               ),
-              child: photo != null
-                  ? ClipRRect(
-                      borderRadius: BorderRadius.circular(8),
-                      child: Image.file(
-                        photo,
-                        fit: BoxFit.cover,
-                      ),
-                    )
-                  : Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
+              child: hasPhoto
+                  ? Stack(
                       children: [
-                        Icon(
-                          Icons.add_a_photo,
-                          size: 40,
-                          color: Colors.grey.shade400,
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: photo != null
+                              ? Image.file(
+                                  photo,
+                                  fit: BoxFit.cover,
+                                  width: double.infinity,
+                                  height: double.infinity,
+                                )
+                              : existingPhoto != null && existingPhoto.isNotEmpty
+                                  ? _buildExistingPhotoImage(existingPhoto)
+                                  : _buildPlaceholder(),
                         ),
-                        const SizedBox(height: 8),
-                        Text(
-                          'Tap to add photo',
-                          style: TextStyle(
-                            color: Colors.grey.shade600,
-                            fontSize: 12,
+                        // Only show edit icon if not all three photos are uploaded
+                        if (!allPhotosUploaded)
+                          Positioned(
+                            top: 4,
+                            right: 4,
+                            child: Container(
+                              padding: const EdgeInsets.all(4),
+                              decoration: BoxDecoration(
+                                color: Colors.black54,
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: const Icon(
+                                Icons.edit,
+                                color: Colors.white,
+                                size: 16,
+                              ),
+                            ),
                           ),
-                        ),
                       ],
-                    ),
+                    )
+                  : _buildPlaceholder(),
             ),
           ),
         ],
       ),
     );
   }
+  
+  Widget _buildExistingPhotoImage(String photoData) {
+    try {
+      // Handle base64 strings - could be with or without data:image prefix
+      String base64String;
+      if (photoData.startsWith('data:image')) {
+        // Has data URI prefix, extract base64 part
+        base64String = photoData.split(',')[1];
+      } else if (photoData.startsWith('http://') || photoData.startsWith('https://')) {
+        // It's a URL, use network image
+        return Image.network(
+          photoData,
+          fit: BoxFit.cover,
+          width: double.infinity,
+          height: double.infinity,
+          errorBuilder: (context, error, stackTrace) {
+            return _buildPlaceholder();
+          },
+        );
+      } else {
+        // Plain base64 string without prefix
+        base64String = photoData;
+      }
+      
+      // Decode and display base64 image
+      return Image.memory(
+        base64Decode(base64String),
+        fit: BoxFit.cover,
+        width: double.infinity,
+        height: double.infinity,
+        errorBuilder: (context, error, stackTrace) {
+          return _buildPlaceholder();
+        },
+      );
+    } catch (e) {
+      debugPrint('Error displaying existing photo: $e');
+      return _buildPlaceholder();
+    }
+  }
+  
+  Widget _buildPlaceholder() {
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Icon(
+          Icons.add_a_photo,
+          size: 40,
+          color: Colors.grey.shade400,
+        ),
+        const SizedBox(height: 8),
+        Text(
+          'Tap to add photo',
+          style: TextStyle(
+            color: Colors.grey.shade600,
+            fontSize: 12,
+          ),
+        ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
+    if (_isLoading) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(16.0),
+          child: CircularProgressIndicator(),
+        ),
+      );
+    }
+    
+    // Check if all three photos are uploaded (from database)
+    final allPhotosUploaded = (_existingFrontPhoto != null && _existingFrontPhoto!.isNotEmpty) &&
+                              (_existingLeftPhoto != null && _existingLeftPhoto!.isNotEmpty) &&
+                              (_existingRightPhoto != null && _existingRightPhoto!.isNotEmpty);
+    
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1383,6 +1572,8 @@ class _ThreePhotoUploadSectionState extends State<_ThreePhotoUploadSection> {
           instruction: 'Face the camera straight on',
           icon: Icons.face,
           photo: _frontPhoto,
+          existingPhoto: _existingFrontPhoto,
+          allPhotosUploaded: allPhotosUploaded,
         ),
         const SizedBox(height: 12),
         _buildPhotoSlot(
@@ -1391,6 +1582,8 @@ class _ThreePhotoUploadSectionState extends State<_ThreePhotoUploadSection> {
           instruction: 'Turn your head 45° to the left',
           icon: Icons.arrow_back_ios,
           photo: _leftPhoto,
+          existingPhoto: _existingLeftPhoto,
+          allPhotosUploaded: allPhotosUploaded,
         ),
         const SizedBox(height: 12),
         _buildPhotoSlot(
@@ -1399,12 +1592,16 @@ class _ThreePhotoUploadSectionState extends State<_ThreePhotoUploadSection> {
           instruction: 'Turn your head 45° to the right',
           icon: Icons.arrow_forward_ios,
           photo: _rightPhoto,
+          existingPhoto: _existingRightPhoto,
+          allPhotosUploaded: allPhotosUploaded,
         ),
         const SizedBox(height: 16),
         SizedBox(
           width: double.infinity,
           child: ElevatedButton.icon(
-            onPressed: _isUploading ? null : _uploadPhotos,
+            onPressed: (_isUploading || (_frontPhoto == null && _leftPhoto == null && _rightPhoto == null))
+                ? null 
+                : _uploadPhotos,
             icon: _isUploading
                 ? const SizedBox(
                     width: 20,

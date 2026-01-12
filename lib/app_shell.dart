@@ -61,7 +61,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('FR Secure'),
+        title: const Text('FR Secure V1.10'),
         automaticallyImplyLeading: _currentIndex == 5,
         leading: _currentIndex == 5
             ? IconButton(

@@ -281,16 +281,18 @@ class _VisitorsTabState extends State<VisitorsTab> {
             ],
           ),
         ),
-        Positioned(
-          bottom: 24,
-          right: 16,
-          child: FloatingActionButton.extended(
-            heroTag: "visitor_fab",
-            onPressed: _openAddVisitorSheet,
-            icon: const Icon(Icons.add),
-            label: const Text('Create Visitor Pass'),
+        // Only show FAB when there are visitors
+        if (_visitors.isNotEmpty)
+          Positioned(
+            bottom: 24,
+            right: 16,
+            child: FloatingActionButton.extended(
+              heroTag: "visitor_fab",
+              onPressed: _openAddVisitorSheet,
+              icon: const Icon(Icons.add),
+              label: const Text('Create Visitor Pass'),
+            ),
           ),
-        ),
         if (_isDeleting)
           const Positioned.fill(
             child: ColoredBox(
@@ -436,30 +438,39 @@ class _VisitorsTabState extends State<VisitorsTab> {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 40),
       child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
         children: [
           Icon(
             showNoMatch ? Icons.search_off : Icons.person_outline,
             size: 64,
             color: Colors.grey,
           ),
-            const SizedBox(height: 16),
-            Text(
+          const SizedBox(height: 16),
+          Text(
             showNoMatch ? 'No visitors match your filters' : 'No visitors registered yet',
-              style: AppTextStyles.cardTitle(context),
+            style: AppTextStyles.cardTitle(context),
             textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 6),
-            Text(
+          ),
+          const SizedBox(height: 6),
+          Text(
             showNoMatch
                 ? 'Try adjusting your search keywords or filters.'
                 : 'Add your first visitor to get started.',
             textAlign: TextAlign.center,
-              style: AppTextStyles.bodyMedium(context).copyWith(color: Colors.grey),
+            style: AppTextStyles.bodyMedium(context).copyWith(color: Colors.grey),
+          ),
+          if (!showNoMatch) ...[
+            const SizedBox(height: 20),
+            FilledButton.icon(
+              onPressed: _openAddVisitorSheet,
+              icon: const Icon(Icons.add),
+              label: const Text('Create Visitor Pass'),
             ),
+          ],
         ],
       ),
     );
-    }
+  }
 
   Future<void> _openAddVisitorSheet() async {
     final added = await showModalBottomSheet<bool>(
