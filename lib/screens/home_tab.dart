@@ -1,8 +1,10 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import '../services/employee_service.dart';
 import '../services/attendance_service.dart';
 import '../services/aadhaar_service.dart';
 import '../services/auth_service.dart';
+import '../config/api_config.dart';
 import '../utils/date_utils.dart' as DateUtil;
 import '../utils/app_text_styles.dart';
 
@@ -53,6 +55,7 @@ class _HomeTabState extends State<HomeTab> {
   int _unreadNotifications = 0;
   bool _isLoading = true;
   String? _departmentName;
+  String? _profilePhotoUrl;
 
   @override
   void initState() {
@@ -76,6 +79,7 @@ class _HomeTabState extends State<HomeTab> {
           _isLoading = false;
           _employeeData = null;
           _departmentName = null;
+          _profilePhotoUrl = null;
         });
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -97,6 +101,42 @@ class _HomeTabState extends State<HomeTab> {
         } catch (e) {
           // If department lookup fails, continue without department name
           deptName = null;
+        }
+      }
+
+      // Extract profile photo URL (same logic as Profile tab)
+      final photoUrl = employeeDetails['employee_photo_url'] ?? 
+                       employeeDetails['profile_photo_url'] ??
+                       employeeDetails['employee_photo'];
+      
+      final profilePhotoBase64 = employeeDetails['employee_profile_photo'];
+      
+      String? fullPhotoUrl;
+      
+      // Priority 1: Use base64 profile photo if available (from /upload-selfie)
+      if (profilePhotoBase64 != null && profilePhotoBase64.toString().isNotEmpty) {
+        final base64String = profilePhotoBase64.toString();
+        if (base64String.startsWith('data:image')) {
+          fullPhotoUrl = base64String;
+        } else {
+          fullPhotoUrl = 'data:image/jpeg;base64,$base64String';
+        }
+      }
+      // Priority 2: Use photoUrl if no base64 profile photo
+      else if (photoUrl != null && photoUrl.toString().isNotEmpty) {
+        final photoUrlString = photoUrl.toString();
+        if (photoUrlString.startsWith('http://') || photoUrlString.startsWith('https://')) {
+          final uri = Uri.parse(photoUrlString);
+          fullPhotoUrl = uri.replace(queryParameters: {
+            ...uri.queryParameters,
+            't': DateTime.now().millisecondsSinceEpoch.toString(),
+          }).toString();
+        } else if (photoUrlString.startsWith('data:image')) {
+          fullPhotoUrl = photoUrlString;
+        } else if (photoUrlString.startsWith('/')) {
+          fullPhotoUrl = '${ApiConfig.baseUrl}$photoUrlString?t=${DateTime.now().millisecondsSinceEpoch}';
+        } else {
+          fullPhotoUrl = '${ApiConfig.baseUrl}/uploads/employee/$employeeId/$photoUrlString?t=${DateTime.now().millisecondsSinceEpoch}';
         }
       }
 
@@ -125,6 +165,7 @@ class _HomeTabState extends State<HomeTab> {
         _todayAttendance = todayAttendance;
         _monthSummary = monthSummary;
         _unreadNotifications = 0; // Set to 0 since notifications service is commented out
+        _profilePhotoUrl = fullPhotoUrl;
         _isLoading = false;
       });
     } catch (e) {
@@ -317,19 +358,35 @@ class _HomeTabState extends State<HomeTab> {
                 child: Row(
                   children: [
                     CircleAvatar(
-                      radius: 24,
+                      radius: 35,
                       backgroundColor: Colors.white,
                       child: CircleAvatar(
-                        radius: 22,
+                        radius: 33,
                         backgroundColor: Theme.of(context).colorScheme.surface,
-                        child: Text(
-                          initials,
-                          style: TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
-                            color: Theme.of(context).colorScheme.primary,
-                          ),
-                        ),
+                        backgroundImage: _profilePhotoUrl != null
+                            ? (_profilePhotoUrl!.startsWith('data:image')
+                                ? MemoryImage(
+                                    base64Decode(
+                                      _profilePhotoUrl!.split(',')[1],
+                                    ),
+                                  ) as ImageProvider
+                                : NetworkImage(
+                                    _profilePhotoUrl!,
+                                    headers: {
+                                      'Cache-Control': 'no-cache',
+                                    },
+                                  ))
+                            : null,
+                        child: _profilePhotoUrl == null
+                            ? Text(
+                                initials,
+                                style: TextStyle(
+                                  fontSize: 24,
+                                  fontWeight: FontWeight.bold,
+                                  color: Theme.of(context).colorScheme.primary,
+                                ),
+                              )
+                            : null,
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -383,7 +440,7 @@ class _HomeTabState extends State<HomeTab> {
               final hasAttendance = _todayAttendance?['has_attendance'] ?? false;
               
               return HomeCard(
-                title: "Attendance Status",
+                title: "Today's Attendance Status",
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [

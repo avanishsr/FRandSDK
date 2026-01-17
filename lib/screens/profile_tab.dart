@@ -1408,7 +1408,7 @@ class _ThreePhotoUploadSectionState extends State<_ThreePhotoUploadSection> {
           ),
           const SizedBox(height: 12),
           GestureDetector(
-            onTap: () => _pickPhoto(type),
+            onTap: allPhotosUploaded ? null : () => _pickPhoto(type),
             child: Container(
               height: 120,
               width: double.infinity,

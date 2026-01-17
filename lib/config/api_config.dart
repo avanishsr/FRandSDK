@@ -11,6 +11,9 @@ class ApiConfig {
   static const String socketBaseUrl = 'http://117.203.243.201:4001';
   static const String baseUrl = 'http://117.203.243.201:5000';
   
+  // static const String socketBaseUrl = 'http://172.24.3.198:4001';
+  // static const String baseUrl = 'http://172.24.3.198:5000';
+
   // FRS Configuration
   // TODO: Update these values from your environment or backend config
   static const String frsBaseUrl = 'https://192.168.1.173/bt/api'; // Update with your FRS base URL

@@ -685,6 +685,47 @@ class _VisitorsTabState extends State<VisitorsTab> {
                   ),
                 ],
               ),
+              // Show rejection reason if visitor/appointment is rejected
+              if ((status.toLowerCase().contains('reject') || 
+                   status.toLowerCase().contains('rejected')) &&
+                  (appointment['rejection_reason'] != null || 
+                   visitor['rejection_reason'] != null)) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.red.withOpacity(0.1),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: Colors.red.withOpacity(0.3)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.info_outline, color: Colors.red, size: 20),
+                          const SizedBox(width: 8),
+                          Text(
+                            'Rejection Reason',
+                            style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.red,
+                                ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        appointment['rejection_reason']?.toString() ?? 
+                        visitor['rejection_reason']?.toString() ?? '',
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                              color: Colors.red.shade900,
+                            ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: 16),
               _DetailRow('Visitor ID', visitor['visitor_id'] ?? 'N/A'),
               _DetailRow('Visitor Name', visitor['visitor_name'] ?? 'N/A'),

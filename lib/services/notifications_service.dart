@@ -189,43 +189,24 @@ class NotificationsService {
         return true;
       }
 
-      // Get logged-in (or last logged-in) employee ID and name
+      // Get logged-in (or last logged-in) employee ID (for visitor host matching)
       final loggedInEmployeeId = userData['user_reference_id']?.toString() ?? 
                                  userData['userReferenceId']?.toString() ??
                                  userData['userEmpId']?.toString();
       
-      // Get logged-in employee name (try multiple possible field names)
-      final loggedInEmployeeName = (userData['userName']?.toString() ?? 
-                                    userData['employee_name']?.toString() ?? 
-                                    userData['name']?.toString() ?? '').trim();
-      
-      if (loggedInEmployeeId == null || loggedInEmployeeId.isEmpty) {
-        // If no employee ID, show all notifications (fallback)
-        if (kDebugMode) {
-          debugPrint('[NotificationsService] No employee ID found, showing notification');
-        }
-        return true;
-      }
+      // Get employee FRS ID (for employee event matching)
+      final employeeFrsId = userData['employee_frs_id']?.toString() ?? '';
 
-      // Helper function to check if employee matches by ID or name
+      // Helper function to check if employee matches by FRS ID only
       bool _matchesEmployee(String? attendeeId, String? subjectFrsId, String? subjectName) {
-        final userEmployeeId = userData['employee_id']?.toString() ?? '';
-        final employeeFrsId = userData['employee_frs_id']?.toString() ?? '';
-        
-        // Match by ID
-        bool matchesById = attendeeId == loggedInEmployeeId || 
-                          attendeeId == userEmployeeId ||
-                          (subjectFrsId != null && subjectFrsId.isNotEmpty && subjectFrsId == employeeFrsId);
-        
-        // Match by name (case-insensitive, trimmed)
-        bool matchesByName = false;
-        if (subjectName != null && subjectName.isNotEmpty && loggedInEmployeeName.isNotEmpty) {
-          final normalizedSubjectName = subjectName.trim().toLowerCase();
-          final normalizedEmployeeName = loggedInEmployeeName.toLowerCase();
-          matchesByName = normalizedSubjectName == normalizedEmployeeName;
+        // Match by FRS ID only
+        if (subjectFrsId != null && 
+            subjectFrsId.isNotEmpty && 
+            employeeFrsId.isNotEmpty) {
+          return subjectFrsId == employeeFrsId;
         }
         
-        return matchesById || matchesByName;
+        return false;
       }
 
       // Helper function to check if visitor host matches
@@ -258,17 +239,17 @@ class NotificationsService {
       final subjectFrsId = data['subject_frs_id']?.toString() ?? '';
       final subjectName = data['subject_name']?.toString() ?? '';
       
-      // For employee events, check if it matches logged-in employee by ID or name
+      // For employee events, check if it matches logged-in employee by FRS ID only
       if (attendeeType == 'employee') {
         if (_matchesEmployee(attendeeId, subjectFrsId, subjectName)) {
           if (kDebugMode) {
-            debugPrint('[NotificationsService] ✅ Employee event matches ${isLoggedIn ? "logged-in" : "last logged-in"} employee (ID or name match)');
+            debugPrint('[NotificationsService] ✅ Employee event matches ${isLoggedIn ? "logged-in" : "last logged-in"} employee (FRS ID match)');
           }
           return true;
         }
         
         if (kDebugMode) {
-          debugPrint('[NotificationsService] ❌ Employee event does not match (attendee_id: $attendeeId, subject_name: $subjectName, ${isLoggedIn ? "loggedIn" : "lastLoggedIn"}: $loggedInEmployeeId/$loggedInEmployeeName)');
+          debugPrint('[NotificationsService] ❌ Employee event does not match (subject_frs_id: $subjectFrsId, employee_frs_id: $employeeFrsId)');
         }
         return false;
       }
@@ -288,30 +269,20 @@ class NotificationsService {
         return false;
       }
       
-      // For events without attendee_type, try to match by subject_name
+      // For events without attendee_type, filter them out
       if (attendeeType.isEmpty) {
-        // Try to match by subject_name if it matches the logged-in employee's name
-        if (subjectName.isNotEmpty && loggedInEmployeeName.isNotEmpty) {
-          final normalizedSubjectName = subjectName.trim().toLowerCase();
-          final normalizedEmployeeName = loggedInEmployeeName.toLowerCase();
-          if (normalizedSubjectName == normalizedEmployeeName) {
-            if (kDebugMode) {
-              debugPrint('[NotificationsService] ✅ Event matches ${isLoggedIn ? "logged-in" : "last logged-in"} employee by name: $subjectName');
-            }
-            return true;
-          }
-        }
-        
-        // For other events without attendee_type, filter them out by default
-        // (they're not associated with any specific employee/visitor)
         if (kDebugMode) {
-          debugPrint('[NotificationsService] ❌ Event has no attendee_type and name does not match - filtering out');
+          debugPrint('[NotificationsService] ❌ Event has no attendee_type - filtering out');
         }
         return false;
       }
       
-      // For other attendee types (labour, etc.), show all for now
-      return true;
+      // For other attendee types (labour, etc.), filter them out
+      // Only employee and visitor events are shown
+      if (kDebugMode) {
+        debugPrint('[NotificationsService] ❌ Event has unsupported attendee_type: $attendeeType - filtering out');
+      }
+      return false;
     } catch (e) {
       if (kDebugMode) {
         debugPrint('[NotificationsService] Error checking notification filter: $e');

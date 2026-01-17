@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:gal/gal.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:open_filex/open_filex.dart';
 
@@ -566,6 +567,45 @@ class _VehicleTabState extends State<VehicleTab> {
                 label: Text((vehicle['vehicle_notification_status'] ?? 'Awaiting Approval').toString()),
                 backgroundColor: _statusColor(vehicle['vehicle_notification_status']?.toString() ?? ''),
               ),
+              // Show rejection reason if vehicle is rejected
+              if ((status.toLowerCase().contains('reject') || status.toLowerCase() == 'rejected') && 
+                  vehicle['vehicle_rejection_reason'] != null && 
+                  vehicle['vehicle_rejection_reason'].toString().trim().isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.red.withOpacity(0.1),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: Colors.red.withOpacity(0.3)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.info_outline, color: Colors.red, size: 20),
+                          const SizedBox(width: 8),
+                          Text(
+                            'Rejection Reason',
+                            style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.red,
+                                ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        vehicle['vehicle_rejection_reason'].toString(),
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                              color: Colors.red.shade900,
+                            ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: 16),
               _DetailRow('Vehicle Number', vehicle['vehicle_number'] ?? vehicle['vehicle_registration_number'] ?? 'N/A'),
               _DetailRow('Vehicle Type', vehicle['vehicle_category'] ?? vehicle['vehicle_type'] ?? 'N/A'),
@@ -921,6 +961,7 @@ class AddVehicleSheet extends StatefulWidget {
 
 class _AddVehicleSheetState extends State<AddVehicleSheet> {
   final _formKey = GlobalKey<FormState>();
+  final ImagePicker _imagePicker = ImagePicker();
   final TextEditingController _aadhaarController = TextEditingController();
   final TextEditingController _vehicleNumberController = TextEditingController();
   final TextEditingController _vehicleCategoryController = TextEditingController();
@@ -1172,27 +1213,84 @@ class _AddVehicleSheetState extends State<AddVehicleSheet> {
   }
 
   Future<void> _pickFile(_VehicleAttachment type) async {
-    final result = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: const ['pdf', 'jpg', 'jpeg', 'png'],
+    // Show dialog to choose between camera, gallery, or file picker
+    final String? source = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.camera_alt),
+              title: const Text('Take Photo'),
+              onTap: () => Navigator.of(ctx).pop('camera'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library),
+              title: const Text('Choose from Gallery'),
+              onTap: () => Navigator.of(ctx).pop('gallery'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.upload_file),
+              title: const Text('Upload File'),
+              subtitle: const Text('PDF, JPG, PNG'),
+              onTap: () => Navigator.of(ctx).pop('file'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.cancel),
+              title: const Text('Cancel'),
+              onTap: () => Navigator.of(ctx).pop(),
+            ),
+          ],
+        ),
+      ),
     );
-    if (result == null || result.files.isEmpty) return;
-    final path = result.files.single.path;
-    if (path == null) {
-      _showSnack('Unable to read the selected file');
-      return;
+
+    if (source == null) return;
+
+    File? selectedFile;
+
+    if (source == 'camera' || source == 'gallery') {
+      // Use ImagePicker for camera/gallery
+      final ImageSource imageSource = source == 'camera' ? ImageSource.camera : ImageSource.gallery;
+      try {
+        final XFile? pickedFile = await _imagePicker.pickImage(
+          source: imageSource,
+          imageQuality: 85,
+        );
+        if (pickedFile != null) {
+          selectedFile = File(pickedFile.path);
+        }
+      } catch (e) {
+        _showSnack('Failed to pick image: $e');
+        return;
+      }
+    } else if (source == 'file') {
+      // Use FilePicker for file upload
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['pdf', 'jpg', 'jpeg', 'png'],
+      );
+      if (result == null || result.files.isEmpty) return;
+      final path = result.files.single.path;
+      if (path == null) {
+        _showSnack('Unable to read the selected file');
+        return;
+      }
+      selectedFile = File(path);
     }
 
-    setState(() {
-      final file = File(path);
-      if (type == _VehicleAttachment.rc) {
-        _rcFile = file;
-      } else if (type == _VehicleAttachment.dl) {
-        _dlFile = file;
-      } else {
-        _additionalFile = file;
-      }
-    });
+    if (selectedFile != null) {
+      setState(() {
+        if (type == _VehicleAttachment.rc) {
+          _rcFile = selectedFile;
+        } else if (type == _VehicleAttachment.dl) {
+          _dlFile = selectedFile;
+        } else {
+          _additionalFile = selectedFile;
+        }
+      });
+    }
   }
 
 
