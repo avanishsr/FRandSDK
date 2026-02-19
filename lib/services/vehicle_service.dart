@@ -287,9 +287,12 @@ class VehicleService {
     String? referenceId,
   }) async {
     try {
-      // Prepare the payload
+      // Normalize user_type to lowercase to match backend (expects "employee" | "visitor" | "labour")
+      final normalizedUserType = (userType.trim().isEmpty ? 'employee' : userType).trim().toLowerCase();
+
+      // Payload must match web frontend: { user_type, referenceId }
       final payload = <String, dynamic>{
-        'user_type': userType,
+        'user_type': normalizedUserType,
       };
       if (referenceId != null && referenceId.isNotEmpty) {
         payload['referenceId'] = referenceId;
@@ -329,7 +332,8 @@ class VehicleService {
         await _handleUnauthorized();
         throw Exception('Session expired. Please login again.');
       } else {
-        throw Exception('Failed to download vehicle pass: ${response.statusCode}');
+        final body = response.body.isNotEmpty ? response.body : 'No response body';
+        throw Exception('Failed to download vehicle pass: ${response.statusCode} — $body');
       }
     } catch (e) {
       throw Exception('Error downloading vehicle pass: $e');

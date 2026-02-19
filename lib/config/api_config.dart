@@ -114,7 +114,7 @@ class ApiConfig {
   static String vehicleDelete(String id) => '$vehicleBaseUrl/delete/$id';
   static String vehicleUpdateStatus() => '$vehicleBaseUrl/update-status';
   static String vehicleUpdateActiveStatus() => '$vehicleBaseUrl/update-active-status';
-  static String vehicleGeneratePass(String vehicleId) => '$vehicleBaseUrl/generateVehiclePassV2/${Uri.encodeComponent(vehicleId)}';
+  static String vehicleGeneratePass(String vehicleId) => '$baseUrl/api/pass-download/generateVehiclePassV2/${Uri.encodeComponent(vehicleId)}';
   
   // Contract endpoints
   static String contractCreate() => '$contractBaseUrl/create';
