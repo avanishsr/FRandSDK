@@ -82,6 +82,14 @@ class _ProfileTabState extends State<ProfileTab> {
         locName = await _employeeService.getLocationName(employeeDetails['employee_location_id'].toString());
       }
 
+      // Debug: Print all photo-related fields from API response
+      debugPrint('=== Profile Photo Debug ===');
+      debugPrint('employee_profile_photo: ${employeeDetails['employee_profile_photo'] != null ? (employeeDetails['employee_profile_photo'].toString().length > 50 ? "${employeeDetails['employee_profile_photo'].toString().substring(0, 50)}..." : employeeDetails['employee_profile_photo'].toString()) : 'null'}');
+      debugPrint('employee_photo_url: ${employeeDetails['employee_photo_url']}');
+      debugPrint('profile_photo_url: ${employeeDetails['profile_photo_url']}');
+      debugPrint('employee_photo: ${employeeDetails['employee_photo']}');
+      debugPrint('employee_selfie_photo: ${employeeDetails['employee_selfie_photo'] != null ? (employeeDetails['employee_selfie_photo'].toString().length > 50 ? "${employeeDetails['employee_selfie_photo'].toString().substring(0, 50)}..." : employeeDetails['employee_selfie_photo'].toString()) : 'null'}');
+      
       // Get profile photo URL - check for employee_photo_url from API response
       // Also check employee_profile_photo (base64) which is set by /upload-selfie route
       final photoUrl = employeeDetails['employee_photo_url'] ?? 
@@ -89,40 +97,71 @@ class _ProfileTabState extends State<ProfileTab> {
                        employeeDetails['employee_photo'];
       
       // Check for employee_profile_photo (base64) - this is what /upload-selfie sets
-      final profilePhotoBase64 = employeeDetails['employee_profile_photo'];
+      // This is the PRIMARY field for profile photos uploaded via the app
+      // Also check employee_selfie_photo as fallback (some endpoints might use this)
+      final profilePhotoBase64 = employeeDetails['employee_profile_photo'] ?? 
+                                 employeeDetails['employee_selfie_photo'];
       
       String? fullPhotoUrl;
       
       // Priority 1: Use base64 profile photo if available (from /upload-selfie)
+      // This is the most reliable source after uploading via the app
       if (profilePhotoBase64 != null && profilePhotoBase64.toString().isNotEmpty) {
-        final base64String = profilePhotoBase64.toString();
-        if (base64String.startsWith('data:image')) {
-          // Already has data URI prefix
-          fullPhotoUrl = base64String;
+        final base64String = profilePhotoBase64.toString().trim();
+        // Skip if it's just whitespace or "null" string
+        if (base64String != 'null' && base64String.isNotEmpty && base64String.length > 50) {
+          try {
+            if (base64String.startsWith('data:image')) {
+              // Already has data URI prefix - validate it's valid base64
+              final parts = base64String.split(',');
+              if (parts.length == 2 && parts[1].isNotEmpty) {
+                fullPhotoUrl = base64String;
+                debugPrint('✅ Using base64 photo with data URI prefix (length: ${base64String.length})');
+              }
+            } else {
+              // Add data URI prefix if missing - backend saves as plain base64
+              // Try to detect image type, default to jpeg
+              String imageType = 'jpeg';
+              // Check if it looks like PNG (starts with iVBORw0KGgo)
+              if (base64String.startsWith('iVBORw0KGgo')) {
+                imageType = 'png';
+              }
+              fullPhotoUrl = 'data:image/$imageType;base64,$base64String';
+              debugPrint('✅ Using base64 photo, added data URI prefix (type: $imageType, length: ${base64String.length})');
+            }
+          } catch (e) {
+            debugPrint('❌ Error processing base64 photo: $e');
+          }
         } else {
-          // Add data URI prefix if missing
-          fullPhotoUrl = 'data:image/jpeg;base64,$base64String';
+          debugPrint('⚠️ Base64 photo string is too short or invalid: ${base64String.length} chars');
         }
       }
+      
       // Priority 2: Use photoUrl if no base64 profile photo
-      else if (photoUrl != null && photoUrl.toString().isNotEmpty) {
-        final photoUrlString = photoUrl.toString();
-        if (photoUrlString.startsWith('http://') || photoUrlString.startsWith('https://')) {
-          // Already a full URL - add cache-busting parameter to force refresh
-          final uri = Uri.parse(photoUrlString);
-          fullPhotoUrl = uri.replace(queryParameters: {
-            ...uri.queryParameters,
-            't': DateTime.now().millisecondsSinceEpoch.toString(),
-          }).toString();
-        } else if (photoUrlString.startsWith('data:image')) {
-          // Base64 image data
-          fullPhotoUrl = photoUrlString;
-        } else if (photoUrlString.startsWith('/')) {
-          // Absolute path from server root - add cache-busting
-          fullPhotoUrl = '${ApiConfig.baseUrl}$photoUrlString?t=${DateTime.now().millisecondsSinceEpoch}';
-        } else {
-          // Relative path - construct full URL with cache-busting
-          fullPhotoUrl = '${ApiConfig.baseUrl}/uploads/employee/$employeeId/$photoUrlString?t=${DateTime.now().millisecondsSinceEpoch}';
+      if (fullPhotoUrl == null && photoUrl != null && photoUrl.toString().isNotEmpty) {
+        final photoUrlString = photoUrl.toString().trim();
+        if (photoUrlString != 'null' && photoUrlString.isNotEmpty) {
+          if (photoUrlString.startsWith('http://') || photoUrlString.startsWith('https://')) {
+            // Already a full URL - add cache-busting parameter to force refresh
+            final uri = Uri.parse(photoUrlString);
+            fullPhotoUrl = uri.replace(queryParameters: {
+              ...uri.queryParameters,
+              't': DateTime.now().millisecondsSinceEpoch.toString(),
+            }).toString();
+            debugPrint('Using HTTP URL with cache-busting: $fullPhotoUrl');
+          } else if (photoUrlString.startsWith('data:image')) {
+            // Base64 image data
+            fullPhotoUrl = photoUrlString;
+            debugPrint('Using base64 photo from photoUrl field');
+          } else if (photoUrlString.startsWith('/')) {
+            // Absolute path from server root - add cache-busting
+            fullPhotoUrl = '${ApiConfig.baseUrl}$photoUrlString?t=${DateTime.now().millisecondsSinceEpoch}';
+            debugPrint('Using absolute path URL: $fullPhotoUrl');
+          } else {
+            // Relative path - construct full URL with cache-busting
+            fullPhotoUrl = '${ApiConfig.baseUrl}/uploads/employee/$employeeId/$photoUrlString?t=${DateTime.now().millisecondsSinceEpoch}';
+            debugPrint('Using relative path URL: $fullPhotoUrl');
+          }
         }
       }
       
@@ -141,7 +180,8 @@ class _ProfileTabState extends State<ProfileTab> {
         }
       }
       
-      print('Employee photo URL: $fullPhotoUrl');
+      debugPrint('Final profile photo URL: $fullPhotoUrl');
+      debugPrint('=== End Profile Photo Debug ===');
 
       setState(() {
         _employeeData = employeeDetails;
@@ -250,21 +290,7 @@ class _ProfileTabState extends State<ProfileTab> {
                             child: CircleAvatar(
                               radius: 48,
                               backgroundColor: Theme.of(context).colorScheme.surface,
-                              backgroundImage: _profilePhotoUrl != null
-                                  ? (_profilePhotoUrl!.startsWith('data:image')
-                                      ? MemoryImage(
-                                          base64Decode(
-                                            _profilePhotoUrl!.split(',')[1],
-                                          ),
-                                        ) as ImageProvider
-                                      : NetworkImage(
-                                          _profilePhotoUrl!,
-                                          // Add cache-busting headers
-                                          headers: {
-                                            'Cache-Control': 'no-cache',
-                                          },
-                                        ))
-                                  : null,
+                              backgroundImage: _buildProfileImageProvider(),
                               child: _profilePhotoUrl == null
                                   ? Text(
                                       initials,
@@ -605,6 +631,41 @@ class _ProfileTabState extends State<ProfileTab> {
     return name.substring(0, name.length > 2 ? 2 : name.length).toUpperCase();
   }
 
+  ImageProvider? _buildProfileImageProvider() {
+    if (_profilePhotoUrl == null || _profilePhotoUrl!.isEmpty) {
+      return null;
+    }
+
+    try {
+      if (_profilePhotoUrl!.startsWith('data:image')) {
+        // Handle base64 image
+        final parts = _profilePhotoUrl!.split(',');
+        if (parts.length == 2 && parts[1].isNotEmpty) {
+          try {
+            final decodedBytes = base64Decode(parts[1]);
+            return MemoryImage(decodedBytes) as ImageProvider;
+          } catch (e) {
+            debugPrint('Error decoding base64 image: $e');
+            return null;
+          }
+        }
+        return null;
+      } else {
+        // Handle network image
+        return NetworkImage(
+          _profilePhotoUrl!,
+          headers: {
+            'Cache-Control': 'no-cache',
+            'Pragma': 'no-cache',
+          },
+        );
+      }
+    } catch (e) {
+      debugPrint('Error building image provider: $e');
+      return null;
+    }
+  }
+
   Future<void> _viewProfilePhoto() async {
     if (_profilePhotoUrl == null) return;
 
@@ -747,12 +808,49 @@ class _ProfileTabState extends State<ProfileTab> {
         ),
       );
 
-      // Wait a moment for server to process, then refresh employee data
-      await Future.delayed(const Duration(milliseconds: 500));
+      // Wait a moment for server to process and save to database
+      // Increased delay to ensure backend has time to save the photo
+      await Future.delayed(const Duration(milliseconds: 2000));
       
-      // Refresh employee data to get updated photo URL with cache-busting
-      // This ensures we get the latest photo URL from the server
-      await _fetchEmployeeData();
+      // Refresh employee data to get updated photo URL
+      // Retry up to 5 times if photo is not found (in case of slow DB updates)
+      int retryCount = 0;
+      const maxRetries = 5;
+      bool photoFound = false;
+      
+      while (retryCount < maxRetries && !photoFound && mounted) {
+        // Force a fresh fetch by clearing any cached data
+        await _fetchEmployeeData();
+        
+        // Check if photo was loaded - wait a bit for state to update
+        await Future.delayed(const Duration(milliseconds: 500));
+        
+        if (_profilePhotoUrl != null && _profilePhotoUrl!.isNotEmpty) {
+          photoFound = true;
+          debugPrint('✅ Profile photo successfully loaded after ${retryCount + 1} attempt(s)');
+          debugPrint('Profile photo URL type: ${_profilePhotoUrl!.startsWith('data:image') ? 'base64' : 'URL'}');
+        } else {
+          retryCount++;
+          if (retryCount < maxRetries) {
+            debugPrint('⏳ Profile photo not found, retrying... (attempt $retryCount/$maxRetries)');
+            // Increase delay between retries
+            await Future.delayed(Duration(milliseconds: 1000 * retryCount));
+          }
+        }
+      }
+      
+      if (!photoFound && mounted) {
+        debugPrint('⚠️ Warning: Profile photo not found after $maxRetries attempts.');
+        debugPrint('The photo was uploaded successfully but may still be processing on the server.');
+        // Show a message to the user
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Photo uploaded. Please pull down to refresh if it doesn\'t appear.'),
+            backgroundColor: Colors.orange,
+            duration: Duration(seconds: 4),
+          ),
+        );
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -830,12 +928,15 @@ class _ProfileTabState extends State<ProfileTab> {
         await Future.delayed(const Duration(milliseconds: 500));
 
         // Show OTP dialog
+        // The dialog handles success/error internally and closes automatically on success
         if (mounted) {
-          final otpResult = await _showOtpDialog(referenceId, aadhaarNumber);
+          await _showOtpDialog(referenceId, aadhaarNumber);
           
-          // Success message is already shown in the dialog, just refresh data
-          if (otpResult == true && mounted) {
-            // Data refresh is handled in _onVerified method
+          // Reset loading state after dialog closes
+          if (mounted) {
+            setState(() {
+              _isValidatingAadhaar = false;
+            });
           }
         }
       } else {
@@ -978,60 +1079,67 @@ class _ProfileTabState extends State<ProfileTab> {
                         otp: otp.trim(),
                       );
 
-                      if (response['code'] == 200 && response['success'] == true) {
+                      // Backend returns { success: true, message: "...", photo: "..." }
+                      // Check for success field (not code)
+                      if (response['success'] == true) {
                         final photo = response['photo'];
-                        if (photo != null && mounted) {
-                          _onVerified(photo);
-                          // Show success message
-                          ScaffoldMessenger.of(dialogContext).showSnackBar(
-                            const SnackBar(
-                              content: Text('Aadhaar verified successfully!'),
-                              backgroundColor: Colors.green,
-                            ),
-                          );
-                          // Close dialog and return success
-                          Navigator.of(dialogContext).pop(true);
-                        } else {
-                          if (mounted) {
-                            ScaffoldMessenger.of(dialogContext).showSnackBar(
-                              const SnackBar(
-                                content: Text('Verification successful but photo not received'),
-                                backgroundColor: Colors.orange,
-                              ),
-                            );
-                            Navigator.of(dialogContext).pop(true);
-                          }
-                        }
+                        final successMessage = response['message'] ?? 'Aadhaar verified successfully!';
+                        
+                        // Stop the loading state first
                         setDialogState(() {
                           isVerifying = false;
                         });
+                        
+                        // Close dialog
+                        Navigator.of(dialogContext).pop(true);
+                        
+                        // Wait for dialog to fully close before showing snackbar and refreshing
+                        await Future.delayed(const Duration(milliseconds: 300));
+                        
+                        if (!mounted) return;
+                        
+                        if (photo != null) {
+                          // Call _onVerified which will refresh the data
+                          _onVerified(photo);
+                        } else {
+                          // Still refresh data even if photo not received
+                          _fetchEmployeeData();
+                        }
+                        
+                        // Show success message in main context (green)
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(successMessage),
+                            backgroundColor: Colors.green,
+                            duration: const Duration(seconds: 2),
+                          ),
+                        );
                       } else {
+                        // Verification failed
                         final errorMessage = response['message'] ?? 
                                            'Invalid OTP. Please try again.';
-                        if (mounted) {
-                          ScaffoldMessenger.of(dialogContext).showSnackBar(
-                            SnackBar(
-                              content: Text(errorMessage),
-                              backgroundColor: Colors.red,
-                            ),
-                          );
-                        }
                         setDialogState(() {
                           isVerifying = false;
                         });
-                      }
-                    } catch (e) {
-                      if (mounted) {
                         ScaffoldMessenger.of(dialogContext).showSnackBar(
                           SnackBar(
-                            content: Text('Error: ${e.toString()}'),
+                            content: Text(errorMessage),
                             backgroundColor: Colors.red,
+                            duration: const Duration(seconds: 3),
                           ),
                         );
                       }
+                    } catch (e) {
                       setDialogState(() {
                         isVerifying = false;
                       });
+                      ScaffoldMessenger.of(dialogContext).showSnackBar(
+                        SnackBar(
+                          content: Text('Error: ${e.toString()}'),
+                          backgroundColor: Colors.red,
+                          duration: const Duration(seconds: 3),
+                        ),
+                      );
                     }
                   },
               child: isVerifying
@@ -1054,6 +1162,7 @@ class _ProfileTabState extends State<ProfileTab> {
       _aadhaarPhoto = photo;
     });
     // Refresh employee data to get updated Aadhaar verification status
+    // This will update the UI with the verified status
     _fetchEmployeeData();
   }
 }

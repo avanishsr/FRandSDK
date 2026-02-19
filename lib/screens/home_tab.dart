@@ -109,34 +109,58 @@ class _HomeTabState extends State<HomeTab> {
                        employeeDetails['profile_photo_url'] ??
                        employeeDetails['employee_photo'];
       
-      final profilePhotoBase64 = employeeDetails['employee_profile_photo'];
+      // Check for employee_profile_photo (base64) - this is what /upload-selfie sets
+      // This is the PRIMARY field for profile photos uploaded via the app
+      final profilePhotoBase64 = employeeDetails['employee_profile_photo'] ?? 
+                                 employeeDetails['employee_selfie_photo'];
       
       String? fullPhotoUrl;
       
       // Priority 1: Use base64 profile photo if available (from /upload-selfie)
       if (profilePhotoBase64 != null && profilePhotoBase64.toString().isNotEmpty) {
-        final base64String = profilePhotoBase64.toString();
-        if (base64String.startsWith('data:image')) {
-          fullPhotoUrl = base64String;
-        } else {
-          fullPhotoUrl = 'data:image/jpeg;base64,$base64String';
+        final base64String = profilePhotoBase64.toString().trim();
+        // Skip if it's just whitespace or "null" string
+        if (base64String != 'null' && base64String.isNotEmpty && base64String.length > 50) {
+          try {
+            if (base64String.startsWith('data:image')) {
+              // Already has data URI prefix - validate it's valid base64
+              final parts = base64String.split(',');
+              if (parts.length == 2 && parts[1].isNotEmpty) {
+                fullPhotoUrl = base64String;
+              }
+            } else {
+              // Add data URI prefix if missing - backend saves as plain base64
+              // Try to detect image type, default to jpeg
+              String imageType = 'jpeg';
+              // Check if it looks like PNG (starts with iVBORw0KGgo)
+              if (base64String.startsWith('iVBORw0KGgo')) {
+                imageType = 'png';
+              }
+              fullPhotoUrl = 'data:image/$imageType;base64,$base64String';
+            }
+          } catch (e) {
+            debugPrint('Error processing base64 photo in home tab: $e');
+          }
         }
       }
+      
       // Priority 2: Use photoUrl if no base64 profile photo
-      else if (photoUrl != null && photoUrl.toString().isNotEmpty) {
-        final photoUrlString = photoUrl.toString();
-        if (photoUrlString.startsWith('http://') || photoUrlString.startsWith('https://')) {
-          final uri = Uri.parse(photoUrlString);
-          fullPhotoUrl = uri.replace(queryParameters: {
-            ...uri.queryParameters,
-            't': DateTime.now().millisecondsSinceEpoch.toString(),
-          }).toString();
-        } else if (photoUrlString.startsWith('data:image')) {
-          fullPhotoUrl = photoUrlString;
-        } else if (photoUrlString.startsWith('/')) {
-          fullPhotoUrl = '${ApiConfig.baseUrl}$photoUrlString?t=${DateTime.now().millisecondsSinceEpoch}';
-        } else {
-          fullPhotoUrl = '${ApiConfig.baseUrl}/uploads/employee/$employeeId/$photoUrlString?t=${DateTime.now().millisecondsSinceEpoch}';
+      if (fullPhotoUrl == null && photoUrl != null && photoUrl.toString().isNotEmpty) {
+        final photoUrlString = photoUrl.toString().trim();
+        if (photoUrlString != 'null' && photoUrlString.isNotEmpty) {
+          if (photoUrlString.startsWith('http://') || photoUrlString.startsWith('https://')) {
+            final uri = Uri.parse(photoUrlString);
+            fullPhotoUrl = uri.replace(queryParameters: {
+              ...uri.queryParameters,
+              't': DateTime.now().millisecondsSinceEpoch.toString(),
+            }).toString();
+          } else if (photoUrlString.startsWith('data:image')) {
+            fullPhotoUrl = photoUrlString;
+          } else if (photoUrlString.startsWith('/')) {
+            fullPhotoUrl = '${ApiConfig.baseUrl}$photoUrlString?t=${DateTime.now().millisecondsSinceEpoch}';
+          } else {
+            fullPhotoUrl = '${ApiConfig.baseUrl}/uploads/employee/$employeeId/$photoUrlString?t=${DateTime.now().millisecondsSinceEpoch}';
+          }
         }
       }
 
