@@ -22,6 +22,10 @@ class AttendanceService {
       final startDateStr = DateFormat('yyyy-MM-dd').format(start);
       final endDateStr = DateFormat('yyyy-MM-dd').format(end);
       
+      debugPrint('=== Flutter: getAttendanceByDateRange ===');
+      debugPrint('Date range: $startDateStr to $endDateStr');
+      debugPrint('API URL: ${ApiConfig.mobileAttendanceList(startDate: startDateStr, endDate: endDateStr)}');
+      
       final headers = await AuthHeaders.jsonHeaders();
       final response = await http.get(
         Uri.parse(ApiConfig.mobileAttendanceList(startDate: startDateStr, endDate: endDateStr)),
@@ -31,6 +35,24 @@ class AttendanceService {
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
         final attendanceList = ApiResponseParser.parseAttendanceList(data);
+
+        debugPrint('Raw API response status: ${response.statusCode}');
+        debugPrint('Total records received: ${attendanceList.length}');
+        
+        if (attendanceList.isNotEmpty) {
+          debugPrint('\n--- Sample Records (first 5) ---');
+          for (int i = 0; i < (attendanceList.length > 5 ? 5 : attendanceList.length); i++) {
+            final record = attendanceList[i];
+            debugPrint('Record ${i + 1}:');
+            debugPrint('  - date: ${record['date']}');
+            debugPrint('  - in_time: ${record['in_time']}');
+            debugPrint('  - out_time: ${record['out_time']}');
+            debugPrint('  - attendee_id: ${record['attendee_id']}');
+            debugPrint('  - subject_name: ${record['subject_name']}');
+          }
+        } else {
+          debugPrint('No records found in API response');
+        }
 
         // Group records by date (converted to IST)
         final events = <DateTime, List<Map<String, dynamic>>>{};
@@ -71,6 +93,13 @@ class AttendanceService {
             continue;
           }
         }
+
+        debugPrint('\n--- Grouped Events Summary ---');
+        debugPrint('Total unique days: ${events.length}');
+        for (var entry in events.entries) {
+          debugPrint('  ${DateFormat('yyyy-MM-dd').format(entry.key)}: ${entry.value.length} record(s)');
+        }
+        debugPrint('=== End getAttendanceByDateRange ===\n');
 
         return events;
       } else if (response.statusCode == 401) {
@@ -189,24 +218,40 @@ class AttendanceService {
       final start = monthRange['start']!;
       final end = monthRange['end']!;
 
+      debugPrint('=== Flutter: getMonthSummary ===');
+      debugPrint('Month: ${month ?? "current"}');
+      debugPrint('Date range: ${DateFormat('yyyy-MM-dd').format(start)} to ${DateFormat('yyyy-MM-dd').format(end)}');
+
       // Use the new method to get attendance by date range
       final events = await getAttendanceByDateRange(start: start, end: end);
 
       // Calculate summary from grouped events
       final Set<String> uniqueDates = {};
       double totalHours = 0.0;
+      int recordsProcessed = 0;
+      int recordsWithBothTimes = 0;
+      int recordsSkipped = 0;
 
+      debugPrint('\n--- Calculating Total Hours ---');
+      
       for (var entry in events.entries) {
         final dayKey = entry.key;
         final records = entry.value;
+        final dateKey = '${dayKey.year.toString().padLeft(4, '0')}-${dayKey.month.toString().padLeft(2, '0')}-${dayKey.day.toString().padLeft(2, '0')}';
+
+        debugPrint('\nProcessing date: $dateKey (${records.length} record(s))');
 
         // Check if any record has both in and out time
         bool hasCompleteAttendance = false;
+        double dayTotalHours = 0.0;
+        
         for (var record in records) {
+          recordsProcessed++;
           final inTime = record['in_time'];
           final outTime = record['out_time'];
 
           if (inTime != null && outTime != null) {
+            recordsWithBothTimes++;
             hasCompleteAttendance = true;
 
             // Calculate hours (convert UTC to IST first)
@@ -218,18 +263,37 @@ class AttendanceService {
               final inTimeIst = DateUtil.DateUtils.utcToIst(inTimeUtc);
               final outTimeIst = DateUtil.DateUtils.utcToIst(outTimeUtc);
               
-              totalHours += DateUtil.DateUtils.calculateHours(inTimeIst, outTimeIst);
+              final hours = DateUtil.DateUtils.calculateHours(inTimeIst, outTimeIst);
+              dayTotalHours += hours;
+              totalHours += hours;
+              
+              debugPrint('  Record: in_time=$inTime (UTC) -> ${DateFormat('yyyy-MM-dd HH:mm:ss').format(inTimeIst)} (IST)');
+              debugPrint('          out_time=$outTime (UTC) -> ${DateFormat('yyyy-MM-dd HH:mm:ss').format(outTimeIst)} (IST)');
+              debugPrint('          Hours: ${hours.toStringAsFixed(2)}');
             } catch (e) {
-              // Skip if can't parse dates
+              recordsSkipped++;
+              debugPrint('  ERROR parsing record: $e');
             }
+          } else {
+            debugPrint('  Record skipped: missing ${inTime == null ? "in_time" : "out_time"}');
           }
         }
 
         if (hasCompleteAttendance) {
-          final dateKey = '${dayKey.year.toString().padLeft(4, '0')}-${dayKey.month.toString().padLeft(2, '0')}-${dayKey.day.toString().padLeft(2, '0')}';
           uniqueDates.add(dateKey);
+          debugPrint('  Day total: ${dayTotalHours.toStringAsFixed(2)} hours');
+        } else {
+          debugPrint('  Day skipped: no complete attendance');
         }
       }
+
+      debugPrint('\n--- Summary Statistics ---');
+      debugPrint('Total records processed: $recordsProcessed');
+      debugPrint('Records with both in_time and out_time: $recordsWithBothTimes');
+      debugPrint('Records skipped (parsing errors): $recordsSkipped');
+      debugPrint('Present days: ${uniqueDates.length}');
+      debugPrint('Total hours calculated: ${totalHours.toStringAsFixed(2)}');
+      debugPrint('=== End getMonthSummary ===\n');
 
       return {
         'present_days': uniqueDates.length,

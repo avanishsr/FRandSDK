@@ -8,8 +8,8 @@ class ApiConfig {
   // static const String socketBaseUrl = 'https://unheartily-porpoiselike-trudi.ngrok-free.dev';
  // static const String baseUrl = 'https://caryn-nasial-valeria.ngrok-free.dev';
 
-  static const String socketBaseUrl = 'http://117.203.243.201:4001';
-  static const String baseUrl = 'http://117.203.243.201:5000';
+  static const String socketBaseUrl = 'http://117.203.243.116:4001';
+  static const String baseUrl = 'http://117.203.243.116:5000';
   
   // static const String socketBaseUrl = 'http://172.24.3.198:4001';
   // static const String baseUrl = 'http://172.24.3.198:5000';
@@ -88,7 +88,7 @@ class ApiConfig {
   static String employeeProfileUpdate(String id) => '$employeeBaseUrl/profile/update/$id';
   static String employeeUpdateStatus() => '$employeeBaseUrl/update-status';
   static String employeeUpdateActiveStatus() => '$employeeBaseUrl/update-active-status';
-  static String employeeGenerateIdCard(String employeeId) => '$employeeBaseUrl/generateEmployeeIdCard/${Uri.encodeComponent(employeeId)}';
+  static String employeeGenerateIdCard(String employeeId) => '$baseUrl/api/pass-download/generateEmployeeIdCard/${Uri.encodeComponent(employeeId)}';
   
   // Visitors endpoints
   static String visitorsCreate() => '$visitorsBaseUrl/create';

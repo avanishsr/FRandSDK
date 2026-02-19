@@ -508,17 +508,18 @@ void onStart(ServiceInstance service) async {
 }
 
 /// Check if notification should be shown in isolate
+/// STRICT FILTERING: Only shows notifications for logged-in employee matching by FRS ID only
 Future<bool> _shouldShowNotificationInIsolate(String eventType, Map<String, dynamic> data) async {
   try {
     final prefs = await SharedPreferences.getInstance();
     final userDataJson = prefs.getString('auth_user_data');
     
+    // If no user data, filter out ALL notifications (no fallback)
     if (userDataJson == null || userDataJson.isEmpty) {
-      // If no user data, show all notifications (fallback)
       if (kDebugMode) {
-        debugPrint('[ForegroundSocketService] No user data found, showing notification');
+        debugPrint('[ForegroundSocketService] ❌ No user data found - filtering out notification');
       }
-      return true;
+      return false;
     }
 
     Map<String, dynamic> userData;
@@ -526,158 +527,62 @@ Future<bool> _shouldShowNotificationInIsolate(String eventType, Map<String, dyna
       userData = jsonDecode(userDataJson) as Map<String, dynamic>;
     } catch (e) {
       if (kDebugMode) {
-        debugPrint('[ForegroundSocketService] Error parsing user data: $e');
+        debugPrint('[ForegroundSocketService] ❌ Error parsing user data: $e');
       }
-      return true; // Fail open
+      return false; // Fail closed
     }
 
-    // Get logged-in employee ID and name
-    final loggedInEmployeeId = userData['user_reference_id']?.toString() ?? 
-                               userData['userReferenceId']?.toString() ??
-                               userData['userEmpId']?.toString() ??
-                               '';
+    // Get employee FRS ID (REQUIRED for matching)
+    var employeeFrsId = userData['employee_frs_id']?.toString() ?? '';
     
-    // Get logged-in employee name (try multiple possible field names)
-    final loggedInEmployeeName = (userData['userName']?.toString() ?? 
-                                  userData['employee_name']?.toString() ?? 
-                                  userData['name']?.toString() ?? '').trim();
-    
-    if (loggedInEmployeeId.isEmpty) {
-      // If no employee ID, show all notifications (fallback)
+    // Note: In isolate, we can't easily fetch employee details via HTTP
+    // The main NotificationsService will handle fetching and saving employee_frs_id
+    // Once saved, this service will pick it up on next notification
+    if (employeeFrsId.isEmpty) {
       if (kDebugMode) {
-        debugPrint('[ForegroundSocketService] No employee ID found, showing notification');
+        debugPrint('[ForegroundSocketService] ⚠️ No employee_frs_id found - filtering out notification. Main service will fetch it.');
       }
-      return true;
+      return false;
     }
 
-    // Helper function to check if employee matches by ID or name
-    bool matchesEmployee(String? attendeeId, String? subjectFrsId, String? subjectName) {
-      final userEmployeeId = userData['employee_id']?.toString() ?? '';
-      final employeeFrsId = userData['employee_frs_id']?.toString() ?? '';
-      
-      // Match by ID
-      bool matchesById = attendeeId == loggedInEmployeeId || 
-                        attendeeId == userEmployeeId ||
-                        (subjectFrsId != null && subjectFrsId.isNotEmpty && subjectFrsId == employeeFrsId);
-      
-      // Match by name (case-insensitive, trimmed)
-      bool matchesByName = false;
-      if (subjectName != null && subjectName.isNotEmpty && loggedInEmployeeName.isNotEmpty) {
-        final normalizedSubjectName = subjectName.trim().toLowerCase();
-        final normalizedEmployeeName = loggedInEmployeeName.toLowerCase();
-        matchesByName = normalizedSubjectName == normalizedEmployeeName;
+    // Get fields from notification
+    final attendeeType = (data['attendee_type']?.toString() ?? '').toLowerCase();
+    final subjectFrsId = data['subject_frs_id']?.toString() ?? '';
+    
+    // STRICT: Only show employee events, filter out ALL others (visitors, labour, etc.)
+    if (attendeeType != 'employee') {
+      if (kDebugMode) {
+        debugPrint('[ForegroundSocketService] ❌ Filtering out non-employee event (attendee_type: $attendeeType)');
       }
-      
-      return matchesById || matchesByName;
+      return false;
     }
-
-    // Helper function to check if visitor host matches
-    bool matchesVisitorHost(Map<String, dynamic> data) {
-      final hostEmpId = data['host_Emp_id']?.toString() ?? 
-                       data['host_emp_id']?.toString() ??
-                       data['hostEmpId']?.toString() ??
-                       '';
-      
-      if (hostEmpId.isEmpty) {
-        // Check in raw data or appointment data
-        final rawData = data['raw'] ?? data;
-        if (rawData is Map) {
-          final appointmentHostId = rawData['host_Emp_id']?.toString() ?? 
-                                   rawData['host_emp_id']?.toString() ??
-                                   '';
-          return appointmentHostId == loggedInEmployeeId || 
-                 appointmentHostId == userData['employee_id']?.toString();
+    
+    // STRICT: Match ONLY by FRS ID (no fallbacks, no name matching, no employee ID matching)
+    if (subjectFrsId.isNotEmpty && employeeFrsId.isNotEmpty) {
+      if (subjectFrsId == employeeFrsId) {
+        if (kDebugMode) {
+          debugPrint('[ForegroundSocketService] ✅ Employee event matches logged-in employee (FRS ID: $subjectFrsId)');
+        }
+        return true;
+      } else {
+        if (kDebugMode) {
+          debugPrint('[ForegroundSocketService] ❌ Employee event does not match (subject_frs_id: $subjectFrsId, employee_frs_id: $employeeFrsId)');
         }
         return false;
       }
-      
-      return hostEmpId == loggedInEmployeeId || 
-             hostEmpId == userData['employee_id']?.toString();
-    }
-
-    // Filter all event types that have attendee_type
-    final attendeeType = (data['attendee_type']?.toString() ?? '').toLowerCase();
-    final attendeeId = data['attendee_id']?.toString() ?? '';
-    final subjectFrsId = data['subject_frs_id']?.toString() ?? '';
-    final subjectName = data['subject_name']?.toString() ?? '';
-    
-    // For employee events, check if it matches logged-in employee by ID or name
-    if (attendeeType == 'employee') {
-      if (matchesEmployee(attendeeId.isNotEmpty ? attendeeId : null, 
-                          subjectFrsId.isNotEmpty ? subjectFrsId : null,
-                          subjectName.isNotEmpty ? subjectName : null)) {
-        if (kDebugMode) {
-          debugPrint('[ForegroundSocketService] ✅ Employee event matches logged-in employee (ID or name match)');
-        }
-        return true;
-      }
-      
-      if (kDebugMode) {
-        debugPrint('[ForegroundSocketService] ❌ Employee event does not match (attendee_id: $attendeeId, subject_name: $subjectName)');
-      }
-      return false;
     }
     
-    // For visitor events, check if logged-in employee is the host
-    if (attendeeType == 'visitor') {
-      if (matchesVisitorHost(data)) {
-        if (kDebugMode) {
-          debugPrint('[ForegroundSocketService] ✅ Visitor event matches logged-in employee as host');
-        }
-        return true;
-      }
-      
-      if (kDebugMode) {
-        debugPrint('[ForegroundSocketService] ❌ Visitor event host does not match logged-in employee');
-      }
-      return false;
+    // If FRS ID is missing from notification, filter it out (no fallback)
+    if (kDebugMode) {
+      debugPrint('[ForegroundSocketService] ❌ Employee event missing subject_frs_id - filtering out');
     }
-    
-    // For events without attendee_type, try to match by subject_name
-    if (attendeeType.isEmpty) {
-      // For unauthorized_detection without attendee_type, it's usually an unrecognized face
-      // These should be filtered out as they're not relevant to any specific employee
-      if (eventType == 'unauthorized_detection') {
-        final reason = data['reason']?.toString() ?? '';
-        
-        // If it's "Unknown" or "Unrecognized", filter it out
-        if (subjectName.toLowerCase() == 'unknown' || 
-            reason.toLowerCase().contains('unrecognized')) {
-          if (kDebugMode) {
-            debugPrint('[ForegroundSocketService] ❌ Unrecognized/Unknown unauthorized_detection - filtering out');
-          }
-          return false;
-        }
-      }
-      
-      // Try to match by subject_name if it matches the logged-in employee's name
-      if (subjectName.isNotEmpty && loggedInEmployeeName.isNotEmpty) {
-        final normalizedSubjectName = subjectName.trim().toLowerCase();
-        final normalizedEmployeeName = loggedInEmployeeName.toLowerCase();
-        if (normalizedSubjectName == normalizedEmployeeName) {
-          if (kDebugMode) {
-            debugPrint('[ForegroundSocketService] ✅ Event matches logged-in employee by name: $subjectName');
-          }
-          return true;
-        }
-      }
-      
-      // For other events without attendee_type, filter them out by default
-      // (they're not associated with any specific employee/visitor)
-      if (kDebugMode) {
-        debugPrint('[ForegroundSocketService] ❌ Event has no attendee_type and name does not match - filtering out');
-      }
-      return false;
-    }
-    
-    // For other attendee types (labour, etc.), show all for now
-    return true;
+    return false;
   } catch (e) {
     if (kDebugMode) {
-      debugPrint('[ForegroundSocketService] Error checking notification filter: $e');
+      debugPrint('[ForegroundSocketService] ❌ Error checking notification filter: $e');
     }
-    // On error, show notification (fail open)
-    return true;
+    // On error, filter out (fail closed for security)
+    return false;
   }
 }
 

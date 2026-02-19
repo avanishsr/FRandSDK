@@ -2,8 +2,11 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:socket_io_client/socket_io_client.dart' as IO;
+import 'package:shared_preferences/shared_preferences.dart';
+import 'dart:convert';
 import 'push_notification_service.dart';
 import 'auth_service.dart';
+import 'employee_service.dart';
 
 /// Service for managing real-time notifications via Socket.IO
 class NotificationsService {
@@ -138,157 +141,105 @@ class NotificationsService {
   }
 
   /// Check if notification should be shown based on logged-in employee
+  /// STRICT FILTERING: Only shows notifications for logged-in employee matching by FRS ID only
   Future<bool> _shouldShowNotification(String eventType, Map<String, dynamic> data) async {
     try {
       final authService = AuthService();
       
-      // Check if currently logged in (has token)
-      final token = await authService.getToken();
-      final isLoggedIn = token != null && token.isNotEmpty;
-      
       // Get user data (works even when logged out - uses last logged-in user)
-      final userData = await authService.getUserData();
+      var userData = await authService.getUserData();
       
-      // For unauthorized_detection, filter them out if they don't match the user
-      if (eventType == 'unauthorized_detection') {
-        final attendeeType = (data['attendee_type']?.toString() ?? '').toLowerCase();
-        final subjectName = data['subject_name']?.toString() ?? '';
-        final reason = data['reason']?.toString() ?? '';
-        
-        // Always filter out "Unknown" or "Unrecognized" unauthorized detections
-        if (subjectName.toLowerCase() == 'unknown' || 
-            reason.toLowerCase().contains('unrecognized')) {
-          if (kDebugMode) {
-            debugPrint('[NotificationsService] ❌ Unrecognized/Unknown unauthorized_detection - filtering out');
-          }
-          return false;
-        }
-        
-        // If no user data at all (never logged in), filter out all unauthorized detections
-        if (userData == null) {
-          if (kDebugMode) {
-            debugPrint('[NotificationsService] No user data found, filtering out unauthorized_detection');
-          }
-          return false;
-        }
-        
-        // If unauthorized_detection has no attendee_type, filter it out
-        if (attendeeType.isEmpty) {
-          if (kDebugMode) {
-            debugPrint('[NotificationsService] ❌ Unauthorized detection without attendee_type - filtering out');
-          }
-          return false;
-        }
-      }
-      
-      // If no user data, show all other notifications (fallback for first-time users)
+      // If no user data, filter out ALL notifications (no fallback)
       if (userData == null) {
         if (kDebugMode) {
-          debugPrint('[NotificationsService] No user data found, showing notification');
+          debugPrint('[NotificationsService] ❌ No user data found - filtering out notification');
         }
-        return true;
-      }
-
-      // Get logged-in (or last logged-in) employee ID (for visitor host matching)
-      final loggedInEmployeeId = userData['user_reference_id']?.toString() ?? 
-                                 userData['userReferenceId']?.toString() ??
-                                 userData['userEmpId']?.toString();
-      
-      // Get employee FRS ID (for employee event matching)
-      final employeeFrsId = userData['employee_frs_id']?.toString() ?? '';
-
-      // Helper function to check if employee matches by FRS ID only
-      bool _matchesEmployee(String? attendeeId, String? subjectFrsId, String? subjectName) {
-        // Match by FRS ID only
-        if (subjectFrsId != null && 
-            subjectFrsId.isNotEmpty && 
-            employeeFrsId.isNotEmpty) {
-          return subjectFrsId == employeeFrsId;
-        }
-        
         return false;
       }
 
-      // Helper function to check if visitor host matches
-      bool _matchesVisitorHost(Map<String, dynamic> data) {
-        final hostEmpId = data['host_Emp_id']?.toString() ?? 
-                         data['host_emp_id']?.toString() ??
-                         data['hostEmpId']?.toString() ??
-                         '';
+      // Get employee FRS ID (REQUIRED for matching)
+      var employeeFrsId = userData['employee_frs_id']?.toString() ?? '';
+      
+      // If FRS ID is missing, try to fetch it from employee details
+      if (employeeFrsId.isEmpty) {
+        final userReferenceId = userData['user_reference_id']?.toString() ?? 
+                               userData['userReferenceId']?.toString() ??
+                               userData['userEmpId']?.toString();
         
-        if (hostEmpId.isEmpty) {
-          // Check in raw data or appointment data
-          final rawData = data['raw'] ?? data;
-          if (rawData is Map) {
-            final appointmentHostId = rawData['host_Emp_id']?.toString() ?? 
-                                     rawData['host_emp_id']?.toString() ??
-                                     '';
-            return appointmentHostId == loggedInEmployeeId || 
-                   appointmentHostId == userData['employee_id']?.toString();
+        if (userReferenceId != null && userReferenceId.isNotEmpty) {
+          if (kDebugMode) {
+            debugPrint('[NotificationsService] ⚠️ employee_frs_id missing, fetching employee details...');
+          }
+          
+          try {
+            final employeeService = EmployeeService();
+            final employeeDetails = await employeeService.getEmployeeDetails(userReferenceId);
+            employeeFrsId = employeeDetails['employee_frs_id']?.toString() ?? '';
+            
+            // If found, save it back to userData for future use
+            if (employeeFrsId.isNotEmpty) {
+              userData['employee_frs_id'] = employeeFrsId;
+              final prefs = await SharedPreferences.getInstance();
+              await prefs.setString('auth_user_data', jsonEncode(userData));
+              
+              if (kDebugMode) {
+                debugPrint('[NotificationsService] ✅ Fetched and saved employee_frs_id: $employeeFrsId');
+              }
+            }
+          } catch (e) {
+            if (kDebugMode) {
+              debugPrint('[NotificationsService] ⚠️ Failed to fetch employee details: $e');
+            }
+          }
+        }
+      }
+      
+      // If still no FRS ID, filter out ALL notifications (no fallback)
+      if (employeeFrsId.isEmpty) {
+        if (kDebugMode) {
+          debugPrint('[NotificationsService] ❌ No employee_frs_id found - filtering out notification');
+        }
+        return false;
+      }
+
+      // Get fields from notification
+      final attendeeType = (data['attendee_type']?.toString() ?? '').toLowerCase();
+      final subjectFrsId = data['subject_frs_id']?.toString() ?? '';
+      
+      // STRICT: Only show employee events, filter out ALL others (visitors, labour, etc.)
+      if (attendeeType != 'employee') {
+        if (kDebugMode) {
+          debugPrint('[NotificationsService] ❌ Filtering out non-employee event (attendee_type: $attendeeType)');
+        }
+        return false;
+      }
+      
+      // STRICT: Match ONLY by FRS ID (no fallbacks, no name matching, no employee ID matching)
+      if (subjectFrsId.isNotEmpty && employeeFrsId.isNotEmpty) {
+        if (subjectFrsId == employeeFrsId) {
+          if (kDebugMode) {
+            debugPrint('[NotificationsService] ✅ Employee event matches logged-in employee (FRS ID: $subjectFrsId)');
+          }
+          return true;
+        } else {
+          if (kDebugMode) {
+            debugPrint('[NotificationsService] ❌ Employee event does not match (subject_frs_id: $subjectFrsId, employee_frs_id: $employeeFrsId)');
           }
           return false;
         }
-        
-        return hostEmpId == loggedInEmployeeId || 
-               hostEmpId == userData['employee_id']?.toString();
-      }
-
-      // Filter all event types that have attendee_type
-      final attendeeType = (data['attendee_type']?.toString() ?? '').toLowerCase();
-      final attendeeId = data['attendee_id']?.toString() ?? '';
-      final subjectFrsId = data['subject_frs_id']?.toString() ?? '';
-      final subjectName = data['subject_name']?.toString() ?? '';
-      
-      // For employee events, check if it matches logged-in employee by FRS ID only
-      if (attendeeType == 'employee') {
-        if (_matchesEmployee(attendeeId, subjectFrsId, subjectName)) {
-          if (kDebugMode) {
-            debugPrint('[NotificationsService] ✅ Employee event matches ${isLoggedIn ? "logged-in" : "last logged-in"} employee (FRS ID match)');
-          }
-          return true;
-        }
-        
-        if (kDebugMode) {
-          debugPrint('[NotificationsService] ❌ Employee event does not match (subject_frs_id: $subjectFrsId, employee_frs_id: $employeeFrsId)');
-        }
-        return false;
       }
       
-      // For visitor events, check if logged-in employee is the host
-      if (attendeeType == 'visitor') {
-        if (_matchesVisitorHost(data)) {
-          if (kDebugMode) {
-            debugPrint('[NotificationsService] ✅ Visitor event matches ${isLoggedIn ? "logged-in" : "last logged-in"} employee as host');
-          }
-          return true;
-        }
-        
-        if (kDebugMode) {
-          debugPrint('[NotificationsService] ❌ Visitor event host does not match ${isLoggedIn ? "logged-in" : "last logged-in"} employee');
-        }
-        return false;
-      }
-      
-      // For events without attendee_type, filter them out
-      if (attendeeType.isEmpty) {
-        if (kDebugMode) {
-          debugPrint('[NotificationsService] ❌ Event has no attendee_type - filtering out');
-        }
-        return false;
-      }
-      
-      // For other attendee types (labour, etc.), filter them out
-      // Only employee and visitor events are shown
+      // If FRS ID is missing from notification, filter it out (no fallback)
       if (kDebugMode) {
-        debugPrint('[NotificationsService] ❌ Event has unsupported attendee_type: $attendeeType - filtering out');
+        debugPrint('[NotificationsService] ❌ Employee event missing subject_frs_id - filtering out');
       }
       return false;
     } catch (e) {
       if (kDebugMode) {
-        debugPrint('[NotificationsService] Error checking notification filter: $e');
+        debugPrint('[NotificationsService] ❌ Error checking notification filter: $e');
       }
-      // On error, show notification (fail open)
-      return true;
+      // On error, filter out (fail closed for security)
+      return false;
     }
   }
 
