@@ -72,7 +72,7 @@ class MyApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       navigatorKey: navigatorKey,
-      title: 'FR Secure V1.9',
+      title: 'FR Secure V5.0',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.indigo),
@@ -111,21 +111,21 @@ class LoginPage extends StatefulWidget {
 class _LoginPageState extends State<LoginPage> {
   final TextEditingController _identifierController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
-  final TextEditingController _otpMobileController = TextEditingController();
-  final TextEditingController _otpController = TextEditingController();
+  // final TextEditingController _otpMobileController = TextEditingController();
+  // final TextEditingController _otpController = TextEditingController();
   bool _obscure = true;
   String _selectedRole = 'Employee';
   String _loginMethod = 'Phone';
   bool _credentialLoginLoading = false;
-  bool _otpLoading = false;
+  // bool _otpLoading = false;
   bool _isCheckingAuth = true;
 
   @override
   void dispose() {
     _identifierController.dispose();
     _passwordController.dispose();
-    _otpMobileController.dispose();
-    _otpController.dispose();
+    // _otpMobileController.dispose();
+    // _otpController.dispose();
     super.dispose();
   }
 
@@ -241,49 +241,49 @@ class _LoginPageState extends State<LoginPage> {
     }
   }
 
-  Future<void> _loginWithOtpFlow() async {
-    final auth = AuthService();
-    try {
-      setState(() => _otpLoading = true);
-      final mobile = _otpMobileController.text.trim();
-      if (mobile.isEmpty) throw Exception('Enter mobile number');
-      await auth.requestOtp(mobile);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('OTP sent successfully')),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to request OTP: ${e.toString()}')),
-      );
-    } finally {
-      if (mounted) setState(() => _otpLoading = false);
-    }
-  }
+  // Future<void> _loginWithOtpFlow() async {
+  //   final auth = AuthService();
+  //   try {
+  //     setState(() => _otpLoading = true);
+  //     final mobile = _otpMobileController.text.trim();
+  //     if (mobile.isEmpty) throw Exception('Enter mobile number');
+  //     await auth.requestOtp(mobile);
+  //     if (!mounted) return;
+  //     ScaffoldMessenger.of(context).showSnackBar(
+  //       const SnackBar(content: Text('OTP sent successfully')),
+  //     );
+  //   } catch (e) {
+  //     if (!mounted) return;
+  //     ScaffoldMessenger.of(context).showSnackBar(
+  //       SnackBar(content: Text('Failed to request OTP: ${e.toString()}')),
+  //     );
+  //   } finally {
+  //     if (mounted) setState(() => _otpLoading = false);
+  //   }
+  // }
 
-  Future<void> _verifyOtpAndLogin() async {
-    final auth = AuthService();
-    try {
-      setState(() => _otpLoading = true);
-      final mobile = _otpMobileController.text.trim();
-      final otp = _otpController.text.trim();
-      if (mobile.isEmpty || otp.isEmpty) throw Exception('Enter mobile and OTP');
-      await auth.setSelectedRole(_selectedRole);
-      await auth.verifyOtp(mobileNumber: mobile, otp: otp);
-      if (!mounted) return;
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (_) => const AppShell()),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Login failed: ${e.toString()}')),
-      );
-    } finally {
-      if (mounted) setState(() => _otpLoading = false);
-    }
-  }
+  // Future<void> _verifyOtpAndLogin() async {
+  //   final auth = AuthService();
+  //   try {
+  //     setState(() => _otpLoading = true);
+  //     final mobile = _otpMobileController.text.trim();
+  //     final otp = _otpController.text.trim();
+  //     if (mobile.isEmpty || otp.isEmpty) throw Exception('Enter mobile and OTP');
+  //     await auth.setSelectedRole(_selectedRole);
+  //     await auth.verifyOtp(mobileNumber: mobile, otp: otp);
+  //     if (!mounted) return;
+  //     Navigator.of(context).pushReplacement(
+  //       MaterialPageRoute(builder: (_) => const AppShell()),
+  //     );
+  //   } catch (e) {
+  //     if (!mounted) return;
+  //     ScaffoldMessenger.of(context).showSnackBar(
+  //       SnackBar(content: Text('Login failed: ${e.toString()}')),
+  //     );
+  //   } finally {
+  //     if (mounted) setState(() => _otpLoading = false);
+  //   }
+  // }
 
   @override
   Widget build(BuildContext context) {
@@ -537,152 +537,152 @@ class _LoginPageState extends State<LoginPage> {
                               ),
                               const SizedBox(height: 16),
                               // Divider
-                              Row(
-                                children: [
-                                  Expanded(child: Divider(color: Theme.of(context).colorScheme.outline.withOpacity(0.3))),
-                                  Padding(
-                                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                                    child: Text(
-                                      'OR',
-                                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                            color: Theme.of(context).colorScheme.onSurfaceVariant,
-                                          ),
-                                    ),
-                                  ),
-                                  Expanded(child: Divider(color: Theme.of(context).colorScheme.outline.withOpacity(0.3))),
-                                ],
-                              ),
-                              const SizedBox(height: 16),
-                              // OTP Login Button
-                              OutlinedButton.icon(
-                                onPressed: () {
-                                  showModalBottomSheet(
-                                    context: context,
-                                    isScrollControlled: true,
-                                    backgroundColor: Colors.transparent,
-                                    builder: (ctx) {
-                                      return Container(
-                                        decoration: BoxDecoration(
-                                          color: Theme.of(context).colorScheme.surface,
-                                          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-                                        ),
-                                        child: Padding(
-                                          padding: EdgeInsets.only(
-                                            bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
-                                            left: 24,
-                                            right: 24,
-                                            top: 24,
-                                          ),
-                                          child: Column(
-                                            mainAxisSize: MainAxisSize.min,
-                                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                                            children: [
-                                              Row(
-                                                children: [
-                                                  Expanded(
-                                                    child: Text(
-                                                      'Login with OTP',
-                                                      style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                                                            fontWeight: FontWeight.bold,
-                                                          ),
-                                                    ),
-                                                  ),
-                                                  IconButton(
-                                                    icon: const Icon(Icons.close),
-                                                    onPressed: () => Navigator.of(ctx).pop(),
-                                                  ),
-                                                ],
-                                              ),
-                                              const SizedBox(height: 24),
-                                              TextField(
-                                                controller: _otpMobileController,
-                                                keyboardType: TextInputType.phone,
-                                                decoration: InputDecoration(
-                                                  hintText: 'Enter mobile number',
-                                                  prefixIcon: const Icon(Icons.phone_outlined),
-                                                  border: OutlineInputBorder(
-                                                    borderRadius: BorderRadius.circular(12),
-                                                  ),
-                                                  filled: true,
-                                                  fillColor: Theme.of(context).colorScheme.surfaceVariant.withOpacity(0.3),
-                                                ),
-                                              ),
-                                              const SizedBox(height: 16),
-                                              Row(
-                                                children: [
-                                                  Expanded(
-                                                    child: TextField(
-                                                      controller: _otpController,
-                                                      keyboardType: TextInputType.number,
-                                                      decoration: InputDecoration(
-                                                        hintText: 'Enter OTP',
-                                                        prefixIcon: const Icon(Icons.pin_outlined),
-                                                        border: OutlineInputBorder(
-                                                          borderRadius: BorderRadius.circular(12),
-                                                        ),
-                                                        filled: true,
-                                                        fillColor: Theme.of(context).colorScheme.surfaceVariant.withOpacity(0.3),
-                                                      ),
-                                                    ),
-                                                  ),
-                                                  const SizedBox(width: 12),
-                                                  SizedBox(
-                                                    height: 56,
-                                                    width: 120,
-                                                    child: ElevatedButton(
-                                                      onPressed: _otpLoading ? null : _loginWithOtpFlow,
-                                                      style: ElevatedButton.styleFrom(
-                                                        shape: RoundedRectangleBorder(
-                                                          borderRadius: BorderRadius.circular(12),
-                                                        ),
-                                                      ),
-                                                      child: _otpLoading
-                                                          ? const SizedBox(
-                                                              height: 20,
-                                                              width: 20,
-                                                              child: CircularProgressIndicator(strokeWidth: 2),
-                                                            )
-                                                          : const Text('Send OTP'),
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                              const SizedBox(height: 16),
-                                              SizedBox(
-                                                height: 52,
-                                                child: FilledButton.icon(
-                                                  onPressed: _otpLoading ? null : _verifyOtpAndLogin,
-                                                  icon: _otpLoading
-                                                      ? const SizedBox(
-                                                          height: 20,
-                                                          width: 20,
-                                                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                                                        )
-                                                      : const Icon(Icons.verified_user),
-                                                  label: const Text('Verify & Login'),
-                                                  style: FilledButton.styleFrom(
-                                                    shape: RoundedRectangleBorder(
-                                                      borderRadius: BorderRadius.circular(12),
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      );
-                                    },
-                                  );
-                                },
-                                icon: const Icon(Icons.sms_outlined),
-                                label: const Text('Login with OTP'),
-                                style: OutlinedButton.styleFrom(
-                                  padding: const EdgeInsets.symmetric(vertical: 16),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(12),
-                                  ),
-                                ),
-                              ),
+                              // Row(
+                              //   children: [
+                              //     Expanded(child: Divider(color: Theme.of(context).colorScheme.outline.withOpacity(0.3))),
+                              //     Padding(
+                              //       padding: const EdgeInsets.symmetric(horizontal: 16),
+                              //       child: Text(
+                              //         'OR',
+                              //         style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              //               color: Theme.of(context).colorScheme.onSurfaceVariant,
+                              //             ),
+                              //       ),
+                              //     ),
+                              //     Expanded(child: Divider(color: Theme.of(context).colorScheme.outline.withOpacity(0.3))),
+                              //   ],
+                              // ),
+                              // const SizedBox(height: 16),
+                              // // OTP Login Button
+                              // OutlinedButton.icon(
+                              //   onPressed: () {
+                              //     showModalBottomSheet(
+                              //       context: context,
+                              //       isScrollControlled: true,
+                              //       backgroundColor: Colors.transparent,
+                              //       builder: (ctx) {
+                              //         return Container(
+                              //           decoration: BoxDecoration(
+                              //             color: Theme.of(context).colorScheme.surface,
+                              //             borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+                              //           ),
+                              //           child: Padding(
+                              //             padding: EdgeInsets.only(
+                              //               bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
+                              //               left: 24,
+                              //               right: 24,
+                              //               top: 24,
+                              //             ),
+                              //             child: Column(
+                              //               mainAxisSize: MainAxisSize.min,
+                              //               crossAxisAlignment: CrossAxisAlignment.stretch,
+                              //               children: [
+                              //                 Row(
+                              //                   children: [
+                              //                     Expanded(
+                              //                       child: Text(
+                              //                         'Login with OTP',
+                              //                         style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                              //                               fontWeight: FontWeight.bold,
+                              //                             ),
+                              //                       ),
+                              //                     ),
+                              //                     IconButton(
+                              //                       icon: const Icon(Icons.close),
+                              //                       onPressed: () => Navigator.of(ctx).pop(),
+                              //                     ),
+                              //                   ],
+                              //                 ),
+                              //                 const SizedBox(height: 24),
+                              //                 TextField(
+                              //                   controller: _otpMobileController,
+                              //                   keyboardType: TextInputType.phone,
+                              //                   decoration: InputDecoration(
+                              //                     hintText: 'Enter mobile number',
+                              //                     prefixIcon: const Icon(Icons.phone_outlined),
+                              //                     border: OutlineInputBorder(
+                              //                       borderRadius: BorderRadius.circular(12),
+                              //                     ),
+                              //                     filled: true,
+                              //                     fillColor: Theme.of(context).colorScheme.surfaceVariant.withOpacity(0.3),
+                              //                   ),
+                              //                 ),
+                              //                 const SizedBox(height: 16),
+                              //                 Row(
+                              //                   children: [
+                              //                     Expanded(
+                              //                       child: TextField(
+                              //                         controller: _otpController,
+                              //                         keyboardType: TextInputType.number,
+                              //                         decoration: InputDecoration(
+                              //                           hintText: 'Enter OTP',
+                              //                           prefixIcon: const Icon(Icons.pin_outlined),
+                              //                           border: OutlineInputBorder(
+                              //                             borderRadius: BorderRadius.circular(12),
+                              //                           ),
+                              //                           filled: true,
+                              //                           fillColor: Theme.of(context).colorScheme.surfaceVariant.withOpacity(0.3),
+                              //                         ),
+                              //                       ),
+                              //                     ),
+                              //                     const SizedBox(width: 12),
+                              //                     SizedBox(
+                              //                       height: 56,
+                              //                       width: 120,
+                              //                       child: ElevatedButton(
+                              //                         onPressed: _otpLoading ? null : _loginWithOtpFlow,
+                              //                         style: ElevatedButton.styleFrom(
+                              //                           shape: RoundedRectangleBorder(
+                              //                             borderRadius: BorderRadius.circular(12),
+                              //                           ),
+                              //                         ),
+                              //                         child: _otpLoading
+                              //                             ? const SizedBox(
+                              //                                 height: 20,
+                              //                                 width: 20,
+                              //                                 child: CircularProgressIndicator(strokeWidth: 2),
+                              //                               )
+                              //                             : const Text('Send OTP'),
+                              //                       ),
+                              //                     ),
+                              //                   ],
+                              //                 ),
+                              //                 const SizedBox(height: 16),
+                              //                 SizedBox(
+                              //                   height: 52,
+                              //                   child: FilledButton.icon(
+                              //                     onPressed: _otpLoading ? null : _verifyOtpAndLogin,
+                              //                     icon: _otpLoading
+                              //                         ? const SizedBox(
+                              //                             height: 20,
+                              //                             width: 20,
+                              //                             child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                              //                           )
+                              //                         : const Icon(Icons.verified_user),
+                              //                     label: const Text('Verify & Login'),
+                              //                     style: FilledButton.styleFrom(
+                              //                       shape: RoundedRectangleBorder(
+                              //                         borderRadius: BorderRadius.circular(12),
+                              //                       ),
+                              //                     ),
+                              //                   ),
+                              //                 ),
+                              //               ],
+                              //             ),
+                              //           ),
+                              //         );
+                              //       },
+                              //     );
+                              //   },
+                              //   icon: const Icon(Icons.sms_outlined),
+                              //   label: const Text('Login with OTP'),
+                              //   style: OutlinedButton.styleFrom(
+                              //     padding: const EdgeInsets.symmetric(vertical: 16),
+                              //     shape: RoundedRectangleBorder(
+                              //       borderRadius: BorderRadius.circular(12),
+                              //     ),
+                              //   ),
+                              // ),
                             ],
                           ),
                         ),
