@@ -71,7 +71,48 @@ class AuthService {
     required String identifier,
     required String password,
   }) async {
-    final uri = Uri.parse(ApiConfig.authUserLogin());
+    // Try primary server first (station 1)
+    try {
+      final payload = await _loginAtBaseUrl(
+        baseUrl: ApiConfig.baseUrl,
+        identifier: identifier,
+        password: password,
+      );
+      // On success, set active server to primary so all future requests use it
+      ApiConfig.usePrimaryServer();
+      return payload;
+    } on _LoginError catch (e) {
+      // If the primary server says "user not found" (404), try secondary (station 2)
+      if (e.statusCode != 404) {
+        // For all other errors (invalid credentials, inactive, etc.), surface the error
+        throw Exception(e.message);
+      }
+    }
+
+    // Fallback: try secondary server (station 2)
+    try {
+      final payload = await _loginAtBaseUrl(
+        baseUrl: ApiConfig.baseUrl2,
+        identifier: identifier,
+        password: password,
+      );
+      // On success, switch active server to secondary
+      ApiConfig.useSecondaryServer();
+      return payload;
+    } on _LoginError catch (e) {
+      // If login fails on secondary as well, surface its message
+      throw Exception(e.message);
+    }
+  }
+
+  /// Internal helper to perform login against a specific base URL.
+  /// Throws [_LoginError] for HTTP/login errors so caller can decide on fallback.
+  Future<Map<String, dynamic>> _loginAtBaseUrl({
+    required String baseUrl,
+    required String identifier,
+    required String password,
+  }) async {
+    final uri = Uri.parse('$baseUrl${ApiConfig.apiAuth}/user/login');
     final response = await http.post(
       uri,
       headers: {'Content-Type': 'application/json'},
@@ -84,12 +125,14 @@ class AuthService {
     Map<String, dynamic> data;
     try {
       data = jsonDecode(response.body) as Map<String, dynamic>;
-    } catch (e) {
-      throw Exception('Invalid response from server: ${response.body}');
+    } catch (_) {
+      throw _LoginError(
+        response.statusCode,
+        'Invalid response from server: ${response.body}',
+      );
     }
 
     if (response.statusCode != 200) {
-      // Handle different error response formats
       String errorMessage = 'Login failed';
       if (data['message'] != null) {
         errorMessage = data['message'].toString();
@@ -102,27 +145,35 @@ class AuthService {
       } else if (response.statusCode == 404) {
         errorMessage = 'User not found';
       }
-      throw Exception(errorMessage);
+      throw _LoginError(response.statusCode, errorMessage);
     }
 
     if (data['success'] != true) {
-      throw Exception(data['message'] ?? 'Login failed');
+      throw _LoginError(
+        response.statusCode,
+        data['message']?.toString() ?? 'Login failed',
+      );
     }
 
     final payload = data['data'];
     if (payload is! Map<String, dynamic>) {
-      throw Exception('Malformed login response: missing data field');
+      throw _LoginError(
+        response.statusCode,
+        'Malformed login response: missing data field',
+      );
     }
 
     final token = payload['token'];
     if (token == null || token.toString().isEmpty) {
-      throw Exception('Token missing in login response');
+      throw _LoginError(
+        response.statusCode,
+        'Token missing in login response',
+      );
     }
 
     // Ensure userName exists (may be null for visitor users)
-    // Set default values for missing fields to prevent null errors
     if (payload['userName'] == null) {
-      payload['userName'] = payload['userType'] == 'visitor' 
+      payload['userName'] = payload['userType'] == 'visitor'
           ? payload['mobileNumber']?.toString() ?? 'Visitor'
           : null;
     }
@@ -139,15 +190,17 @@ class AuthService {
     final isEmployeeByRole = primaryRole == 'employee' || primaryRole == 'e';
 
     if (!isEmployeeByType && !isEmployeeByRole) {
-      // Do not persist token/user data for non-employee users
-      throw Exception('Only employee logins are allowed on this app');
+      throw _LoginError(
+        response.statusCode,
+        'Only employee logins are allowed on this app',
+      );
     }
 
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_tokenKey, token.toString());
     await prefs.setString(_userDataKey, jsonEncode(payload));
 
-    return payload;
+    return Map<String, dynamic>.from(payload);
   }
 
   Future<void> setSelectedRole(String role) async {
@@ -238,6 +291,16 @@ class AuthService {
       return;
     }
   }
+}
+
+class _LoginError implements Exception {
+  final int statusCode;
+  final String message;
+
+  _LoginError(this.statusCode, this.message);
+
+  @override
+  String toString() => 'LoginError($statusCode): $message';
 }
 
 

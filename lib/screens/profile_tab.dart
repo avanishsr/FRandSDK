@@ -155,11 +155,11 @@ class _ProfileTabState extends State<ProfileTab> {
             debugPrint('Using base64 photo from photoUrl field');
           } else if (photoUrlString.startsWith('/')) {
             // Absolute path from server root - add cache-busting
-            fullPhotoUrl = '${ApiConfig.baseUrl}$photoUrlString?t=${DateTime.now().millisecondsSinceEpoch}';
+            fullPhotoUrl = '${ApiConfig.currentBaseUrl}$photoUrlString?t=${DateTime.now().millisecondsSinceEpoch}';
             debugPrint('Using absolute path URL: $fullPhotoUrl');
           } else {
             // Relative path - construct full URL with cache-busting
-            fullPhotoUrl = '${ApiConfig.baseUrl}/uploads/employee/$employeeId/$photoUrlString?t=${DateTime.now().millisecondsSinceEpoch}';
+            fullPhotoUrl = '${ApiConfig.currentBaseUrl}/uploads/employee/$employeeId/$photoUrlString?t=${DateTime.now().millisecondsSinceEpoch}';
             debugPrint('Using relative path URL: $fullPhotoUrl');
           }
         }

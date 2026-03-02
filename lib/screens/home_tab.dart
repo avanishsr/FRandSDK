@@ -157,9 +157,9 @@ class _HomeTabState extends State<HomeTab> {
           } else if (photoUrlString.startsWith('data:image')) {
             fullPhotoUrl = photoUrlString;
           } else if (photoUrlString.startsWith('/')) {
-            fullPhotoUrl = '${ApiConfig.baseUrl}$photoUrlString?t=${DateTime.now().millisecondsSinceEpoch}';
+            fullPhotoUrl = '${ApiConfig.currentBaseUrl}$photoUrlString?t=${DateTime.now().millisecondsSinceEpoch}';
           } else {
-            fullPhotoUrl = '${ApiConfig.baseUrl}/uploads/employee/$employeeId/$photoUrlString?t=${DateTime.now().millisecondsSinceEpoch}';
+            fullPhotoUrl = '${ApiConfig.currentBaseUrl}/uploads/employee/$employeeId/$photoUrlString?t=${DateTime.now().millisecondsSinceEpoch}';
           }
         }
       }

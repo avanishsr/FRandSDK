@@ -291,7 +291,7 @@ void onStart(ServiceInstance service) async {
     }
 
     socket = IO.io(
-      ApiConfig.socketBaseUrl,
+      ApiConfig.currentSocketBaseUrl,
       IO.OptionBuilder()
           .setTransports(['websocket'])
           .disableAutoConnect()

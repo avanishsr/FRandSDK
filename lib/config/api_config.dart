@@ -6,10 +6,33 @@ class ApiConfig {
   
   // Socket.IO runs on port 4000 (local socket.io server for frontend)
   // static const String socketBaseUrl = 'https://unheartily-porpoiselike-trudi.ngrok-free.dev';
- static const String baseUrl = 'https://puckery-prerighteously-marley.ngrok-free.dev';
+ //static const String baseUrl = 'https://puckery-prerighteously-marley.ngrok-free.dev';
 
   static const String socketBaseUrl = 'http://117.203.243.201:4001';
-//static const String baseUrl = 'http://117.203.243.201:5000';
+  static const String baseUrl = 'http://117.203.243.201:5000';
+
+  static const String socketBaseUrl2 = 'http://117.203.243.116:4001';
+  static const String baseUrl2 = 'http://117.203.243.116:5000';
+
+  // Mutable active server configuration (defaults to primary server)
+  static String _currentBaseUrl = baseUrl;
+  static String _currentSocketBaseUrl = socketBaseUrl;
+
+  static String get currentBaseUrl => _currentBaseUrl;
+  static String get currentSocketBaseUrl => _currentSocketBaseUrl;
+
+  /// Switch to primary server (station 1)
+  static void usePrimaryServer() {
+    _currentBaseUrl = baseUrl;
+    _currentSocketBaseUrl = socketBaseUrl;
+  }
+
+  /// Switch to secondary server (station 2)
+  static void useSecondaryServer() {
+    _currentBaseUrl = baseUrl2;
+    _currentSocketBaseUrl = socketBaseUrl2;
+  }
+
   
   // static const String socketBaseUrl = 'http://172.24.3.198:4001';
   // static const String baseUrl = 'http://172.24.3.198:5000';
@@ -42,25 +65,25 @@ class ApiConfig {
   static const String apiLogs = '/api/logs';
   static const String apiDashboard = '/api/dashboard';
   
-  // Full API URLs
-  static String get authBaseUrl => '$baseUrl$apiAuth';
-  static String get usersBaseUrl => '$baseUrl$apiUsers';
-  static String get employeeBaseUrl => '$baseUrl$apiEmployee';
-  static String get visitorsBaseUrl => '$baseUrl$apiVisitors';
-  static String get vehicleBaseUrl => '$baseUrl$apiVehicle';
-  static String get contractBaseUrl => '$baseUrl$apiContract';
-  static String get purchaseOrdersBaseUrl => '$baseUrl$apiPurchaseOrders';
-  static String get contractLabourBaseUrl => '$baseUrl$apiContractLabour';
-  static String get attendanceBaseUrl => '$baseUrl$apiAttendance';
-  static String get mobileAttendanceBaseUrl => '$baseUrl$apiMobileAttendance';
-  static String get reportsBaseUrl => '$baseUrl$apiReports';
-  static String get departmentBaseUrl => '$baseUrl$apiDepartment';
-  static String get designationBaseUrl => '$baseUrl$apiDesignation';
-  static String get locationBaseUrl => '$baseUrl$apiLocation';
-  static String get rolesBaseUrl => '$baseUrl$apiRoles';
-  static String get aadhaarBaseUrl => '$baseUrl$apiAadhaar';
-  static String get logsBaseUrl => '$baseUrl$apiLogs';
-  static String get dashboardBaseUrl => '$baseUrl$apiDashboard';
+  // Full API URLs (built from currently active base URL)
+  static String get authBaseUrl => '$_currentBaseUrl$apiAuth';
+  static String get usersBaseUrl => '$_currentBaseUrl$apiUsers';
+  static String get employeeBaseUrl => '$_currentBaseUrl$apiEmployee';
+  static String get visitorsBaseUrl => '$_currentBaseUrl$apiVisitors';
+  static String get vehicleBaseUrl => '$_currentBaseUrl$apiVehicle';
+  static String get contractBaseUrl => '$_currentBaseUrl$apiContract';
+  static String get purchaseOrdersBaseUrl => '$_currentBaseUrl$apiPurchaseOrders';
+  static String get contractLabourBaseUrl => '$_currentBaseUrl$apiContractLabour';
+  static String get attendanceBaseUrl => '$_currentBaseUrl$apiAttendance';
+  static String get mobileAttendanceBaseUrl => '$_currentBaseUrl$apiMobileAttendance';
+  static String get reportsBaseUrl => '$_currentBaseUrl$apiReports';
+  static String get departmentBaseUrl => '$_currentBaseUrl$apiDepartment';
+  static String get designationBaseUrl => '$_currentBaseUrl$apiDesignation';
+  static String get locationBaseUrl => '$_currentBaseUrl$apiLocation';
+  static String get rolesBaseUrl => '$_currentBaseUrl$apiRoles';
+  static String get aadhaarBaseUrl => '$_currentBaseUrl$apiAadhaar';
+  static String get logsBaseUrl => '$_currentBaseUrl$apiLogs';
+  static String get dashboardBaseUrl => '$_currentBaseUrl$apiDashboard';
   
   // Auth endpoints
   static String authLogin() => '$authBaseUrl/login';
@@ -90,7 +113,7 @@ class ApiConfig {
   static String employeeProfileUpdate(String id) => '$employeeBaseUrl/profile/update/$id';
   static String employeeUpdateStatus() => '$employeeBaseUrl/update-status';
   static String employeeUpdateActiveStatus() => '$employeeBaseUrl/update-active-status';
-  static String employeeGenerateIdCard(String employeeId) => '$baseUrl/api/pass-download/generateEmployeeIdCard/${Uri.encodeComponent(employeeId)}';
+  static String employeeGenerateIdCard(String employeeId) => '$_currentBaseUrl/api/pass-download/generateEmployeeIdCard/${Uri.encodeComponent(employeeId)}';
   
   // Visitors endpoints
   static String visitorsCreate() => '$visitorsBaseUrl/create';
@@ -103,7 +126,7 @@ class ApiConfig {
       '$visitorsBaseUrl/createAppointment/$appointmentId';
   static String visitorsDelete(String id) => '$visitorsBaseUrl/delete/$id';
   static String visitorsGeneratePass(String visitorId) => '$visitorsBaseUrl/generateVisitorPass/${Uri.encodeComponent(visitorId)}';
-  static String visitorsGeneratePassV2(String visitorId) => '$baseUrl/api/pass-download/generatevisitorPassV2/${Uri.encodeComponent(visitorId)}';
+  static String visitorsGeneratePassV2(String visitorId) => '$_currentBaseUrl/api/pass-download/generatevisitorPassV2/${Uri.encodeComponent(visitorId)}';
   
   // Vehicle endpoints
   static String vehicleCreate() => '$vehicleBaseUrl/create';
@@ -116,7 +139,7 @@ class ApiConfig {
   static String vehicleDelete(String id) => '$vehicleBaseUrl/delete/$id';
   static String vehicleUpdateStatus() => '$vehicleBaseUrl/update-status';
   static String vehicleUpdateActiveStatus() => '$vehicleBaseUrl/update-active-status';
-  static String vehicleGeneratePass(String vehicleId) => '$baseUrl/api/pass-download/generateVehiclePassV2/${Uri.encodeComponent(vehicleId)}';
+  static String vehicleGeneratePass(String vehicleId) => '$_currentBaseUrl/api/pass-download/generateVehiclePassV2/${Uri.encodeComponent(vehicleId)}';
   
   // Contract endpoints
   static String contractCreate() => '$contractBaseUrl/create';

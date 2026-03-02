@@ -2362,7 +2362,7 @@ class _DocumentSection extends StatelessWidget {
     }
     
     // Otherwise, prepend base URL
-    final baseUrl = ApiConfig.baseUrl;
+    final baseUrl = ApiConfig.currentBaseUrl;
     if (url.startsWith('/')) {
       return '$baseUrl$url';
     }

@@ -47,7 +47,7 @@ class _NotificationsTabState extends State<NotificationsTab> {
     });
 
     try {
-      await _notificationsService.connect(ApiConfig.socketBaseUrl);
+      await _notificationsService.connect(ApiConfig.currentSocketBaseUrl);
       
       // Listen for connection status changes
       _notificationsService.addListener((data) {
