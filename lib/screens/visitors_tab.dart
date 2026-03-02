@@ -247,19 +247,8 @@ class _VisitorsTabState extends State<VisitorsTab> {
                     final visitorId = visitor['_id']?.toString();
                     final visitorName = visitor['visitor_name']?.toString() ?? 'Visitor';
                     final hostName = visitor['host_employee_name'] ?? visitor['employee_name'] ?? '';
-                    final startDate = appointment['start_date']?.toString();
-                    final expiryDate = appointment['expiry_date']?.toString();
-                    String? appointmentDate;
-                    if (startDate != null && expiryDate != null) {
-                      try {
-                        final start = DateTime.parse(startDate);
-                        final end = DateTime.parse(expiryDate);
-                        final dateFormat = DateFormat('dd MMM yyyy');
-                        appointmentDate = '${dateFormat.format(start)} - ${dateFormat.format(end)}';
-                      } catch (_) {
-                        appointmentDate = '$startDate - $expiryDate';
-                      }
-                    }
+                    // Use backend-computed appointment_date string exactly as web frontend does
+                    final appointmentDate = visitor['appointment_date']?.toString();
 
                     return _VisitorCard(
                       visitor: visitor,
@@ -612,29 +601,40 @@ class _VisitorsTabState extends State<VisitorsTab> {
     final isSuperAdmin =
         lowerRole == 'super admin' || lowerRole == 'superadmin';
     final isCisf = lowerRole == 'cisf';
+    final isEmp = lowerRole == 'employee';
 
+    // Final states – no one should approve
     if (lowerStatus == 'approved' ||
         lowerStatus == 'rejected' ||
-        lowerStatus.contains('rejected')) {
+        lowerStatus == 'approval rejected by host') {
       return false;
     }
 
-    if (isSuperAdmin) {
-      return lowerStatus != 'documents pending';
+    // Mirror web rules from ViewVisitor.jsx:
+    // - CISF cannot act when status is in these states
+    if (isCisf &&
+        (lowerStatus == 'awaiting 1st stage approval' ||
+            lowerStatus == 'documents pending' ||
+            lowerStatus == 'approved by cisf' ||
+            lowerStatus == 'approval rejected by cisf')) {
+      return false;
     }
 
-    if (isCisf) {
-      const blockedStatuses = {
-        'awaiting 1st stage approval',
-        'documents pending',
-        'approved by cisf',
-        'approval rejected by cisf',
-      };
-      return !blockedStatuses.contains(lowerStatus);
+    // - Super Admin cannot approve while documents are still pending
+    if (isSuperAdmin && lowerStatus == 'documents pending') {
+      return false;
     }
 
-    // Default to host/employee style permissions
-    return lowerStatus == 'awaiting 1st stage approval';
+    // - Host/Employee cannot approve when documents are pending
+    //   or when they have already approved.
+    if (isEmp &&
+        (lowerStatus == 'documents pending' ||
+            lowerStatus == 'approved by host')) {
+      return false;
+    }
+
+    // Otherwise, if the user is one of the approver roles, allow approve.
+    return isSuperAdmin || isCisf || isEmp;
   }
 
   void _presentVisitorDetails(Map<String, dynamic> visitor) {
@@ -1717,15 +1717,10 @@ class _AddVisitorSheetState extends State<AddVisitorSheet> {
       if (!mounted) return;
       Navigator.of(context).pop(true);
     } on DuplicateVisitorException catch (e) {
-      // Aadhaar already exists – create a new appointment for that visitor
-      final created = await _createAppointmentForExistingVisitor(e.visitor);
-      if (created) {
-        if (!mounted) return;
-        Navigator.of(context).pop(true);
-      } else {
-        if (!mounted) return;
-        _showSnack(e.message);
-      }
+      // Aadhaar already exists – mirror web behaviour by not auto-creating a new appointment
+      // and simply informing the user about the existing visitor.
+      if (!mounted) return;
+      _showSnack('${e.message}. Please use the existing visitor record to create a new appointment.');
     } catch (e) {
       if (!mounted) return;
       _showSnack('Failed to ${_isEditing ? 'update' : 'create'} visitor: $e');
@@ -1854,16 +1849,25 @@ class _AddVisitorSheetState extends State<AddVisitorSheet> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      resizeToAvoidBottomInset: false,
-      body: SingleChildScrollView(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.of(context).viewInsets.bottom,
-          left: 16,
-          right: 16,
-          top: 12,
-        ),
-        child: Form(
+    final mediaQuery = MediaQuery.of(context);
+    final bottomInset = mediaQuery.viewInsets.bottom;
+    final bottomPadding = mediaQuery.padding.bottom;
+
+    return SafeArea(
+      top: false,
+      left: false,
+      right: false,
+      bottom: true,
+      child: Scaffold(
+        resizeToAvoidBottomInset: true,
+        body: SingleChildScrollView(
+          padding: EdgeInsets.only(
+            left: 16,
+            right: 16,
+            top: 12,
+            bottom: (bottomInset > 0 ? bottomInset : bottomPadding) + 16,
+          ),
+          child: Form(
           key: _formKey,
           child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -2206,40 +2210,18 @@ class _AddVisitorSheetState extends State<AddVisitorSheet> {
                   ],
                 ),
                 const SizedBox(height: 12),
-                DropdownButtonFormField<String?>(
-                  value: _selectedEmployeeId,
+                TextFormField(
+                  controller: _hostEmployeeController,
+                  readOnly: true,
                   decoration: const InputDecoration(
                     labelText: 'Host Employee *',
-                    hintText: 'Select host employee',
+                    hintText: 'Logged-in employee',
                   ),
                   validator: (value) {
-                    if (value == null || value.isEmpty) {
+                    if (value == null || value.trim().isEmpty) {
                       return 'Host employee is required';
                     }
                     return null;
-                  },
-                  items: widget.employees
-                      .map((emp) {
-                        final value = _employeeIdentifier(emp);
-                        if (value == null) return null;
-                        final displayName = emp['employee_name'] ?? value;
-                        return DropdownMenuItem<String?>(
-                          value: value,
-                          child: Text(displayName),
-                        );
-                      })
-                      .whereType<DropdownMenuItem<String?>>()
-                      .toList(),
-                  onChanged: (value) {
-                    if (value == null) return;
-                    setState(() {
-                      _selectedEmployeeId = value;
-                      final emp = widget.employees.firstWhere(
-                        (e) => _employeeIdentifier(e) == value,
-                        orElse: () => <String, dynamic>{},
-                      );
-                      _hostEmployeeController.text = emp['employee_name'] ?? '';
-                    });
                   },
                 ),
                 const SizedBox(height: 24),
@@ -2257,6 +2239,7 @@ class _AddVisitorSheetState extends State<AddVisitorSheet> {
             ),
           ),
         ),
+      ),
     );
   }
 }

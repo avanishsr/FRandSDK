@@ -200,6 +200,78 @@ class AttendanceService {
     }
   }
 
+  /// Get monthly attendance + summary for a specific employee (using ReportsController)
+  /// - `employeeMongoId` should be the Employee MongoDB `_id` (user_reference_id)
+  /// - `month` can be any date in the desired month
+  ///
+  /// Response shape (normalized):
+  /// {
+  ///   'employee_id': String,
+  ///   'employee_name': String,
+  ///   'cpf_gpf_no_id': String,
+  ///   'attendance': [
+  ///     {
+  ///       'formatted_date': 'YYYY-MM-DD',
+  ///       'formatted_first_in_time': 'HH:MM:SS' | null,
+  ///       'formatted_last_out_time': 'HH:MM:SS' | null,
+  ///       'duration_in_hours': double | null,
+  ///       'attendance_status': 'P' | 'A' | 'H'
+  ///     },
+  ///     ...
+  ///   ],
+  ///   'total_hours_in_month': double,
+  ///   'total_working_days': int,
+  /// }
+  Future<Map<String, dynamic>> getEmployeeMonthlyAttendanceFromReports({
+    required String employeeMongoId,
+    required DateTime month,
+  }) async {
+    try {
+      final firstOfMonth = DateTime(month.year, month.month, 1);
+      final dateStr = DateFormat('yyyy-MM-dd').format(firstOfMonth);
+
+      final body = {
+        'date': dateStr,
+        'id': employeeMongoId,
+      };
+
+      debugPrint('=== Flutter: getEmployeeMonthlyAttendanceFromReports ===');
+      debugPrint('Request date: $dateStr, employeeMongoId: $employeeMongoId');
+      debugPrint('API URL: ${ApiConfig.employeeAttendanceForMobileApp()}');
+
+      final response = await http
+          .post(
+            Uri.parse(ApiConfig.employeeAttendanceForMobileApp()),
+            headers: await AuthHeaders.jsonHeaders(),
+            body: jsonEncode(body),
+          )
+          .timeout(const Duration(seconds: 30));
+
+      if (response.statusCode == 200) {
+        final decoded = jsonDecode(response.body);
+        if (decoded is Map && decoded['data'] is List) {
+          final list = decoded['data'] as List;
+          if (list.isNotEmpty && list.first is Map) {
+            final result = Map<String, dynamic>.from(list.first as Map);
+            debugPrint(
+                'Reports API: days=${(result['attendance'] as List?)?.length ?? 0}, total_hours=${result['total_hours_in_month']}, total_working_days=${result['total_working_days']}');
+            return result;
+          }
+        }
+        debugPrint('Reports API returned no data for this employee/month');
+        return <String, dynamic>{};
+      } else if (response.statusCode == 401) {
+        await _handleUnauthorized();
+        throw Exception('Session expired. Please login again.');
+      } else {
+        throw Exception(
+            'Failed to fetch monthly attendance from reports: ${response.statusCode}');
+      }
+    } catch (e) {
+      throw Exception('Error fetching monthly attendance from reports: $e');
+    }
+  }
+
   /// Get monthly attendance summary
   /// Calculates directly from attendance records to avoid join issues
   /// Note: Backend filters by logged-in user's employee_id automatically

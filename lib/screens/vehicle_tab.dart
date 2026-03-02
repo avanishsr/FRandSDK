@@ -962,7 +962,6 @@ class AddVehicleSheet extends StatefulWidget {
 class _AddVehicleSheetState extends State<AddVehicleSheet> {
   final _formKey = GlobalKey<FormState>();
   final ImagePicker _imagePicker = ImagePicker();
-  final TextEditingController _aadhaarController = TextEditingController();
   final TextEditingController _vehicleNumberController = TextEditingController();
   final TextEditingController _vehicleCategoryController = TextEditingController();
   final TextEditingController _rcNumberController = TextEditingController();
@@ -973,11 +972,13 @@ class _AddVehicleSheetState extends State<AddVehicleSheet> {
   final TextEditingController _ownerNameController = TextEditingController();
   final TextEditingController _driverNameController = TextEditingController();
   final TextEditingController _driverDlController = TextEditingController();
+  final TextEditingController _driverDobController = TextEditingController();
   final TextEditingController _dlExpiryController = TextEditingController();
 
   DateTime? _rcExpiryDate;
   DateTime? _insuranceExpiryDate;
   DateTime? _dlExpiryDate;
+  DateTime? _driverDobDate;
   File? _rcFile;
   File? _dlFile;
   File? _additionalFile;
@@ -987,7 +988,6 @@ class _AddVehicleSheetState extends State<AddVehicleSheet> {
 
   @override
   void dispose() {
-    _aadhaarController.dispose();
     _vehicleNumberController.dispose();
     _vehicleCategoryController.dispose();
     _rcNumberController.dispose();
@@ -998,6 +998,7 @@ class _AddVehicleSheetState extends State<AddVehicleSheet> {
     _ownerNameController.dispose();
     _driverNameController.dispose();
     _driverDlController.dispose();
+    _driverDobController.dispose();
     _dlExpiryController.dispose();
     super.dispose();
   }
@@ -1059,17 +1060,20 @@ class _AddVehicleSheetState extends State<AddVehicleSheet> {
 
   Future<void> _fetchDlDetails() async {
     final dlNumber = _driverDlController.text.trim().toUpperCase();
-    final aadhaarNumber = _aadhaarController.text.trim();
+    final dobText = _driverDobController.text.trim();
     
     if (dlNumber.isEmpty) {
       _showSnack('Enter driver license number before fetching DL details');
       return;
     }
     
-    if (aadhaarNumber.isEmpty) {
-      _showSnack('Enter Aadhaar number before fetching DL details');
+    if (dobText.isEmpty || _driverDobDate == null) {
+      _showSnack('Select date of birth before fetching DL details');
       return;
     }
+
+    // Format DOB as YYYY-MM-DD to match web payload
+    final dobIso = _driverDobDate!.toIso8601String().split('T').first;
 
     setState(() => _isFetchingDl = true);
     try {
@@ -1084,7 +1088,8 @@ class _AddVehicleSheetState extends State<AddVehicleSheet> {
       
       final data = await widget.vehicleService.fetchDlDetails(role, {
         'vehicleDriverDLNumber': dlNumber,
-        'aadhaarNumber': aadhaarNumber,
+        'aadhaarNumber': '',
+        'dateOfBirth': dobIso,
       });
       
       if (!mounted) return;
@@ -1148,7 +1153,6 @@ class _AddVehicleSheetState extends State<AddVehicleSheet> {
     }
 
     final payload = <String, dynamic>{
-      'aadhaar_number': _aadhaarController.text.trim(),
       'vehicle_number': _vehicleNumberController.text.trim().toUpperCase(),
       'vehicle_category': _vehicleCategoryController.text.trim(),
       'vehicle_rc_no': _rcNumberController.text.trim(),
@@ -1307,16 +1311,25 @@ class _AddVehicleSheetState extends State<AddVehicleSheet> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      resizeToAvoidBottomInset: false,
-      body: SingleChildScrollView(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.of(context).viewInsets.bottom,
-          left: 24,
-          right: 24,
-          top: 16,
-        ),
-        child: Form(
+    final mediaQuery = MediaQuery.of(context);
+    final bottomInset = mediaQuery.viewInsets.bottom;
+    final bottomPadding = mediaQuery.padding.bottom;
+
+    return SafeArea(
+      top: false,
+      left: false,
+      right: false,
+      bottom: true,
+      child: Scaffold(
+        resizeToAvoidBottomInset: true,
+        body: SingleChildScrollView(
+          padding: EdgeInsets.only(
+            left: 24,
+            right: 24,
+            top: 16,
+            bottom: (bottomInset > 0 ? bottomInset : bottomPadding) + 16,
+          ),
+          child: Form(
           key: _formKey,
           child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1344,23 +1357,6 @@ class _AddVehicleSheetState extends State<AddVehicleSheet> {
                 Text(
                   'Vehicle Information',
                   style: Theme.of(context).textTheme.titleMedium,
-                ),
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: _aadhaarController,
-                  keyboardType: TextInputType.number,
-                  maxLength: 12,
-                  decoration: const InputDecoration(
-                    labelText: 'Aadhaar Number',
-                    hintText: '12-digit Aadhaar number',
-                  ),
-                  validator: (value) {
-                    final trimmed = value?.trim() ?? '';
-                    if (trimmed.length != 12 || int.tryParse(trimmed) == null) {
-                      return 'Enter a valid 12-digit Aadhaar number';
-                    }
-                    return null;
-                  },
                 ),
                 const SizedBox(height: 12),
                 Row(
@@ -1552,6 +1548,35 @@ class _AddVehicleSheetState extends State<AddVehicleSheet> {
                       ),
                     ),
                     const SizedBox(width: 12),
+                    Expanded(
+                      child: TextFormField(
+                        controller: _driverDobController,
+                        readOnly: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Driver DOB',
+                          hintText: 'Select DOB (DD-MM-YYYY)',
+                        ),
+                        onTap: () async {
+                          final now = DateTime.now();
+                          final initialDate = _driverDobDate ??
+                              DateTime(now.year - 25, now.month, now.day);
+                          final picked = await showDatePicker(
+                            context: context,
+                            initialDate: initialDate,
+                            firstDate: DateTime(now.year - 80),
+                            lastDate: now,
+                          );
+                          if (picked != null) {
+                            setState(() {
+                              _driverDobDate = picked;
+                              _driverDobController.text =
+                                  _vehicleDateFormat.format(picked);
+                            });
+                          }
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 12),
                     SizedBox(
                       height: 48,
                       child: FilledButton.tonalIcon(
@@ -1657,6 +1682,7 @@ class _AddVehicleSheetState extends State<AddVehicleSheet> {
             ),
           ),
         ),
+      ),
     );
   }
 }

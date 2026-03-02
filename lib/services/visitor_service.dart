@@ -277,28 +277,28 @@ class VisitorService {
       
       if (response.statusCode == 200 || response.statusCode == 201) {
         final data = jsonDecode(response.body);
-        Map<String, dynamic> createdVisitor;
-        
-        // Backend returns: { message, visitor_group_id, visitors: [...], appointments: [...] }
-        // Extract the first visitor from the visitors array
-        if (data is Map && data['visitors'] != null && data['visitors'] is List) {
-          final visitorsList = data['visitors'] as List;
-          if (visitorsList.isNotEmpty) {
-            createdVisitor = Map<String, dynamic>.from(visitorsList[0]);
+        Map<String, dynamic> createdVisitor = {};
+
+        // Backend currently returns:
+        // { message, visitor_group_id, visitors: [...], appointments: [...] }
+        // Prefer the first visitor if present, otherwise fall back to the raw map.
+        if (data is Map<String, dynamic>) {
+          final visitorsList = data['visitors'];
+          if (visitorsList is List && visitorsList.isNotEmpty && visitorsList.first is Map) {
+            createdVisitor = Map<String, dynamic>.from(
+              visitorsList.first as Map,
+            );
           } else {
-            throw Exception('No visitor returned in response');
+            createdVisitor = data;
           }
-        } else if (data is Map && data['data'] != null) {
-          createdVisitor = Map<String, dynamic>.from(data['data']);
-        } else if (data is Map && data['visitor'] != null) {
-          createdVisitor = Map<String, dynamic>.from(data['visitor']);
-        } else if (data is Map && data['_id'] != null) {
-          // Direct visitor object
-          createdVisitor = Map<String, dynamic>.from(data);
+        } else if (data is List && data.isNotEmpty && data.first is Map) {
+          createdVisitor = Map<String, dynamic>.from(data.first as Map);
         } else {
-          throw Exception('Unexpected response format: ${response.body}');
+          // As long as the server returned 200/201, treat it as success
+          // and return an empty map – callers don't rely on specific fields.
+          createdVisitor = {};
         }
-        
+
         // If files are provided, update visitor with files
         final hasFiles = (aadhaarPhoto != null && await aadhaarPhoto.exists()) ||
                          (selfiePhoto != null && await selfiePhoto.exists()) ||

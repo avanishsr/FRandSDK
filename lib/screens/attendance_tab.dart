@@ -31,6 +31,7 @@ class _AttendanceTabState extends AttendanceTabState {
   bool _isLoading = true;
   Map<String, dynamic>? _monthSummary;
   String? _employeeId;
+  String? _employeeMongoId;
 
   @override
   void initState() {
@@ -52,11 +53,14 @@ class _AttendanceTabState extends AttendanceTabState {
       final userData = await authService.getUserData();
       
       if (userData != null) {
-        // Try to get employee_id from user data
-        // The backend uses user_reference_id to find the employee, then uses that employee's employee_id
-        // So we need to get the employee details using user_reference_id
-        final userReferenceId = userData['user_reference_id']?.toString();
+        // Try to get employee reference ID from user data (Mongo _id)
+        // Use the same fallbacks as HomeTab
+        final userReferenceId = userData['user_reference_id']?.toString() ??
+            userData['userReferenceId']?.toString() ??
+            userData['userEmpId']?.toString();
+
         if (userReferenceId != null && userReferenceId.isNotEmpty) {
+          _employeeMongoId = userReferenceId;
           try {
             final employeeDetails = await _employeeService.getEmployeeDetails(userReferenceId);
             _employeeId = employeeDetails['employee_id']?.toString();
@@ -105,30 +109,77 @@ class _AttendanceTabState extends AttendanceTabState {
       });
       final employee = employeeList.first;
       _employeeId = (employee['employee_id'] ?? employee['_id']?.toString())?.toString();
+      _employeeMongoId ??= employee['_id']?.toString();
     }
   }
 
   Future<void> _loadAttendanceData() async {
     try {
+      if (_employeeMongoId == null || _employeeMongoId!.isEmpty) {
+        throw Exception('Employee reference ID not found');
+      }
+
       // Use the focused day's month instead of always using current month
       final focusedMonth = _focusedDay;
-      final monthRange = DateUtil.DateUtils.getMonthRange(focusedMonth);
-      final start = monthRange['start']!;
-      final end = monthRange['end']!;
 
-      // Fetch attendance records using service layer (no direct HTTP calls)
-      final events = await _attendanceService.getAttendanceByDateRange(
-        start: start,
-        end: end,
+      // Fetch monthly attendance + summary from ReportsController
+      final monthlyData = await _attendanceService.getEmployeeMonthlyAttendanceFromReports(
+        employeeMongoId: _employeeMongoId!,
+        month: focusedMonth,
       );
 
-      // Get month summary
-      final monthStr = DateUtil.DateUtils.formatMonth(focusedMonth);
-      final summary = await _attendanceService.getMonthSummary(monthStr, _employeeId);
+      // Build events map for calendar
+      final events = <DateTime, List<Map<String, dynamic>>>{};
+      final attendanceList = List<Map<String, dynamic>>.from(
+        monthlyData['attendance'] ?? const [],
+      );
+
+      for (final record in attendanceList) {
+        try {
+          final dateStr = record['formatted_date']?.toString();
+          if (dateStr == null || dateStr.isEmpty) continue;
+
+          final date = DateTime.parse(dateStr);
+          final dayKey = DateTime(date.year, date.month, date.day);
+
+          final firstIn = record['formatted_first_in_time']?.toString();
+          final lastOut = record['formatted_last_out_time']?.toString();
+
+          String? inIso;
+          String? outIso;
+          if (firstIn != null && firstIn.isNotEmpty && firstIn != 'null') {
+            inIso = '${dateStr}T$firstIn';
+          }
+          if (lastOut != null && lastOut.isNotEmpty && lastOut != 'null') {
+            outIso = '${dateStr}T$lastOut';
+          }
+
+          events[dayKey] ??= [];
+          events[dayKey]!.add({
+            'in_time': inIso,
+            'out_time': outIso,
+            'date': dateStr,
+            'subject_name': monthlyData['employee_name'] ?? '',
+            'attendee_type': 'employee',
+          });
+        } catch (_) {
+          continue;
+        }
+      }
+
+      // Build month summary from reports data
+      final presentDays = (monthlyData['total_working_days'] ?? 0) as int;
+      final totalHoursRaw = monthlyData['total_hours_in_month'] ?? 0;
+      final totalHours = (totalHoursRaw is num)
+          ? totalHoursRaw.toDouble()
+          : double.tryParse(totalHoursRaw.toString()) ?? 0.0;
 
       setState(() {
         _attendanceEvents = events;
-        _monthSummary = summary;
+        _monthSummary = {
+          'present_days': presentDays,
+          'total_hours': totalHours,
+        };
         _updateSelectedDayEvents();
         _isLoading = false;
       });

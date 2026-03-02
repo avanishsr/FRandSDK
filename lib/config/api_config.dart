@@ -6,10 +6,10 @@ class ApiConfig {
   
   // Socket.IO runs on port 4000 (local socket.io server for frontend)
   // static const String socketBaseUrl = 'https://unheartily-porpoiselike-trudi.ngrok-free.dev';
- // static const String baseUrl = 'https://caryn-nasial-valeria.ngrok-free.dev';
+ static const String baseUrl = 'https://puckery-prerighteously-marley.ngrok-free.dev';
 
-  static const String socketBaseUrl = 'http://117.203.243.116:4001';
-  static const String baseUrl = 'http://117.203.243.116:5000';
+  static const String socketBaseUrl = 'http://117.203.243.201:4001';
+//static const String baseUrl = 'http://117.203.243.201:5000';
   
   // static const String socketBaseUrl = 'http://172.24.3.198:4001';
   // static const String baseUrl = 'http://172.24.3.198:5000';
@@ -22,7 +22,7 @@ class ApiConfig {
     'password': r'pa$$word!', // Update with your FRS password (use raw string for special chars)
   };
   
-  // API endpoint paths
+  // API endpoint paths  
   static const String apiAuth = '/api/auth';  
   static const String apiUsers = '/api/users';
   static const String apiEmployee = '/api/employee';
@@ -33,6 +33,7 @@ class ApiConfig {
   static const String apiContractLabour = '/api/contract-labour';
   static const String apiAttendance = '/api/attendance';
   static const String apiMobileAttendance = '/api/mobile/attendance';
+  static const String apiReports = '/api/reports';
   static const String apiDepartment = '/api/department';
   static const String apiDesignation = '/api/designation';
   static const String apiLocation = '/api/location';
@@ -52,6 +53,7 @@ class ApiConfig {
   static String get contractLabourBaseUrl => '$baseUrl$apiContractLabour';
   static String get attendanceBaseUrl => '$baseUrl$apiAttendance';
   static String get mobileAttendanceBaseUrl => '$baseUrl$apiMobileAttendance';
+  static String get reportsBaseUrl => '$baseUrl$apiReports';
   static String get departmentBaseUrl => '$baseUrl$apiDepartment';
   static String get designationBaseUrl => '$baseUrl$apiDesignation';
   static String get locationBaseUrl => '$baseUrl$apiLocation';
@@ -101,7 +103,7 @@ class ApiConfig {
       '$visitorsBaseUrl/createAppointment/$appointmentId';
   static String visitorsDelete(String id) => '$visitorsBaseUrl/delete/$id';
   static String visitorsGeneratePass(String visitorId) => '$visitorsBaseUrl/generateVisitorPass/${Uri.encodeComponent(visitorId)}';
-  static String visitorsGeneratePassV2(String visitorId) => '$visitorsBaseUrl/generatevisitorPassV2/${Uri.encodeComponent(visitorId)}';
+  static String visitorsGeneratePassV2(String visitorId) => '$baseUrl/api/pass-download/generatevisitorPassV2/${Uri.encodeComponent(visitorId)}';
   
   // Vehicle endpoints
   static String vehicleCreate() => '$vehicleBaseUrl/create';
@@ -172,6 +174,9 @@ class ApiConfig {
   static String attendanceContractLabourDepartments() => '$attendanceBaseUrl/contractlabour/departments';
   static String attendanceContractLabourContractors() => '$attendanceBaseUrl/contractlabour/contractors';
   static String attendanceContractLabourReport() => '$attendanceBaseUrl/list/contractlabour/report';
+
+  // Reports endpoints
+  static String employeeAttendanceForMobileApp() => '$reportsBaseUrl/getEmployeeSpecificAttendanceForMobileApp';
   
   // Department endpoints
   static String departmentCreate() => '$departmentBaseUrl/create';

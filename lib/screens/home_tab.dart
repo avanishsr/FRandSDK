@@ -164,24 +164,69 @@ class _HomeTabState extends State<HomeTab> {
         }
       }
 
-      // Fetch remaining data in parallel for better performance
-      final results = await Future.wait([
-        // Today's attendance
-        _attendanceService.getTodayAttendance(employeeId: employeeId).catchError((_) => <String, dynamic>{}),
-        // Month summary
-        _attendanceService.getMonthSummary(null, employeeId).catchError((_) => <String, dynamic>{}),
-        // Notifications count
-       // _notificationsService.getNotificationsCount().catchError((_) => {'unread_count': 0}),
-      ]);
+      // Fetch monthly attendance + summary for the logged-in employee via ReportsController
+      final now = DateTime.now();
+      final monthlyData = await _attendanceService.getEmployeeMonthlyAttendanceFromReports(
+        employeeMongoId: userReferenceId,
+        month: now,
+      );
 
-      final todayAttendanceResult = results[0] as Map<String, dynamic>;
-      final monthSummaryResult = results[1] as Map<String, dynamic>;
-      // Notifications count is commented out, so set to 0
-      // final notificationsCount = results[2] as Map<String, dynamic>;
-      
-      // Convert empty maps to null for optional data
-      final todayAttendance = todayAttendanceResult.isEmpty ? null : todayAttendanceResult;
-      final monthSummary = monthSummaryResult.isEmpty ? null : monthSummaryResult;
+      Map<String, dynamic>? todayAttendance;
+      Map<String, dynamic>? monthSummary;
+
+      if (monthlyData.isNotEmpty) {
+        final attendanceList = List<Map<String, dynamic>>.from(
+          monthlyData['attendance'] ?? const [],
+        );
+
+        final todayStr =
+            '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+
+        Map<String, dynamic>? todayRecord;
+        for (final record in attendanceList) {
+          if (record['formatted_date']?.toString() == todayStr) {
+            todayRecord = Map<String, dynamic>.from(record);
+            break;
+          }
+        }
+
+        if (todayRecord != null) {
+          final firstIn = todayRecord['formatted_first_in_time']?.toString();
+          final lastOut = todayRecord['formatted_last_out_time']?.toString();
+
+          String? inIso;
+          String? outIso;
+          if (firstIn != null && firstIn.isNotEmpty && firstIn != 'null') {
+            inIso = '${todayStr}T$firstIn';
+          }
+          if (lastOut != null && lastOut.isNotEmpty && lastOut != 'null') {
+            outIso = '${todayStr}T$lastOut';
+          }
+
+          todayAttendance = {
+            'has_attendance': inIso != null || outIso != null,
+            'check_in_time': inIso,
+            'check_out_time': outIso,
+          };
+        } else {
+          todayAttendance = {
+            'has_attendance': false,
+            'check_in_time': null,
+            'check_out_time': null,
+          };
+        }
+
+        final presentDays = (monthlyData['total_working_days'] ?? 0) as int;
+        final totalHoursRaw = monthlyData['total_hours_in_month'] ?? 0;
+        final totalHours = (totalHoursRaw is num)
+            ? totalHoursRaw.toDouble()
+            : double.tryParse(totalHoursRaw.toString()) ?? 0.0;
+
+        monthSummary = {
+          'present_days': presentDays,
+          'total_hours': totalHours,
+        };
+      }
 
       setState(() {
         _employeeData = employeeDetails;
@@ -333,13 +378,13 @@ class _HomeTabState extends State<HomeTab> {
   }
 
   String _formatTime(dynamic timeValue) {
-    // Use DateUtils to convert UTC to IST and format
     if (timeValue == null) return 'N/A';
     try {
-      final istTime = DateUtil.DateUtils.parseUtcToIst(timeValue.toString());
-      if (istTime == null) return 'N/A';
-      return '${istTime.hour.toString().padLeft(2, '0')}:${istTime.minute.toString().padLeft(2, '0')}';
-    } catch (e) {
+      // Values we construct are ISO-like 'YYYY-MM-DDTHH:MM:SS' in IST (no timezone),
+      // so treat them as local time and format as HH:mm.
+      final parsed = DateTime.parse(timeValue.toString());
+      return '${parsed.hour.toString().padLeft(2, '0')}:${parsed.minute.toString().padLeft(2, '0')}';
+    } catch (_) {
       return timeValue.toString();
     }
   }
