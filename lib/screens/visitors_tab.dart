@@ -1717,10 +1717,14 @@ class _AddVisitorSheetState extends State<AddVisitorSheet> {
       if (!mounted) return;
       Navigator.of(context).pop(true);
     } on DuplicateVisitorException catch (e) {
-      // Aadhaar already exists – mirror web behaviour by not auto-creating a new appointment
-      // and simply informing the user about the existing visitor.
+      // Aadhaar already exists for a visitor – follow web flow and
+      // create a NEW appointment for the existing visitor using
+      // the details entered in this form.
+      final created = await _createAppointmentForExistingVisitor(e.visitor);
       if (!mounted) return;
-      _showSnack('${e.message}. Please use the existing visitor record to create a new appointment.');
+      if (created) {
+        Navigator.of(context).pop(true);
+      }
     } catch (e) {
       if (!mounted) return;
       _showSnack('Failed to ${_isEditing ? 'update' : 'create'} visitor: $e');
