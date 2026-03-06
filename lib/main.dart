@@ -72,7 +72,7 @@ class MyApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       navigatorKey: navigatorKey,
-      title: 'FR Secure V5.0',
+      title: 'FR Secure V5.2',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.indigo),
@@ -230,9 +230,16 @@ class _LoginPageState extends State<LoginPage> {
       );
     } catch (e) {
       if (!mounted) return;
-      final message = e.toString().replaceFirst('Exception: ', '');
+      final rawMessage = e.toString().replaceFirst('Exception: ', '');
+      // Show a clearer message when servers are unreachable / network issue
+      final bool isNetworkIssue =
+          rawMessage.contains('Unable to connect to server');
+      final displayMessage = isNetworkIssue
+          ? 'Check your internet connection. Server not reachable.'
+          : 'Login failed: $rawMessage';
+
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Login failed: $message')),
+        SnackBar(content: Text(displayMessage)),
       );
     } finally {
       if (mounted) {

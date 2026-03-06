@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:async';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config/api_config.dart';
@@ -82,9 +83,9 @@ class AuthService {
       ApiConfig.usePrimaryServer();
       return payload;
     } on _LoginError catch (e) {
-      // If the primary server says "user not found" (404), try secondary (station 2)
-      if (e.statusCode != 404) {
-        // For all other errors (invalid credentials, inactive, etc.), surface the error
+      // If the primary server says "user not found" (404) OR is unreachable (statusCode == 0),
+      // then try secondary (station 2). For all other errors, surface the error.
+      if (e.statusCode != 404 && e.statusCode != 0) {
         throw Exception(e.message);
       }
     }
@@ -113,14 +114,25 @@ class AuthService {
     required String password,
   }) async {
     final uri = Uri.parse('$baseUrl${ApiConfig.apiAuth}/user/login');
-    final response = await http.post(
-      uri,
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({
-        'identifier': identifier.trim(),
-        'password': password,
-      }),
-    );
+    http.Response response;
+    try {
+      response = await http
+          .post(
+            uri,
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'identifier': identifier.trim(),
+              'password': password,
+            }),
+          )
+          .timeout(const Duration(seconds: 10));
+    } catch (_) {
+      // Network error / timeout / server unreachable
+      throw _LoginError(
+        0,
+        'Unable to connect to server. Please check your internet connection or try again later.',
+      );
+    }
 
     Map<String, dynamic> data;
     try {
