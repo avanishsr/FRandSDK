@@ -9,6 +9,7 @@ class AuthService {
   static const String _tokenKey = 'auth_token';
   static const String _userDataKey = 'auth_user_data';
   static const String _selectedRoleKey = 'selected_role';
+  static const String _activeServerKey = 'active_server'; // 'primary' or 'secondary'
 
   Future<void> requestOtp(String mobileNumber) async {
     final uri = Uri.parse(ApiConfig.authLogin());
@@ -80,6 +81,8 @@ class AuthService {
         password: password,
       );
       // On success, set active server to primary so all future requests use it
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_activeServerKey, 'primary');
       ApiConfig.usePrimaryServer();
       return payload;
     } on _LoginError catch (e) {
@@ -98,6 +101,8 @@ class AuthService {
         password: password,
       );
       // On success, switch active server to secondary
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_activeServerKey, 'secondary');
       ApiConfig.useSecondaryServer();
       return payload;
     } on _LoginError catch (e) {
@@ -253,6 +258,19 @@ class AuthService {
     // This allows notifications to be filtered based on last logged-in user
     // await prefs.remove(_userDataKey);
     await prefs.remove(_selectedRoleKey);
+    await prefs.remove(_activeServerKey);
+  }
+
+  /// Restore the last active server (primary/secondary) into ApiConfig.
+  /// Defaults to primary if nothing was stored.
+  Future<void> restoreActiveServer() async {
+    final prefs = await SharedPreferences.getInstance();
+    final value = prefs.getString(_activeServerKey) ?? 'primary';
+    if (value == 'secondary') {
+      ApiConfig.useSecondaryServer();
+    } else {
+      ApiConfig.usePrimaryServer();
+    }
   }
 
   Future<void> changePassword({

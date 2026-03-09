@@ -72,7 +72,7 @@ class MyApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       navigatorKey: navigatorKey,
-      title: 'FR Secure V5.2',
+      title: 'FR Secure V5.3',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.indigo),
@@ -138,6 +138,8 @@ class _LoginPageState extends State<LoginPage> {
   Future<void> _checkExistingLogin() async {
     try {
       final auth = AuthService();
+      // Ensure the correct server (primary/secondary) is restored before any API calls
+      await auth.restoreActiveServer();
       // Add timeout to prevent hanging on token retrieval
       final token = await auth
           .getToken()
