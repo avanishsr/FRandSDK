@@ -985,6 +985,8 @@ class _AddVehicleSheetState extends State<AddVehicleSheet> {
   bool _isSubmitting = false;
   bool _isFetchingRc = false;
   bool _isFetchingDl = false;
+  bool _rcManualEntry = false;
+  bool _dlManualEntry = false;
 
   @override
   void dispose() {
@@ -1385,39 +1387,51 @@ class _AddVehicleSheetState extends State<AddVehicleSheet> {
                     SizedBox(
                       height: 48,
                       child: FilledButton.tonalIcon(
-                        onPressed: _isFetchingRc ? null : _fetchRcDetails,
+                        onPressed: (_isFetchingRc || _rcManualEntry) ? null : _fetchRcDetails,
                         icon: _isFetchingRc ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.search),
                         label: const Text('Fetch RC'),
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 12),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  visualDensity: VisualDensity.compact,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  title: Text(
+                    'Enter RC details manually',
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                  value: _rcManualEntry,
+                  onChanged: (v) => setState(() => _rcManualEntry = v ?? false),
+                ),
+                const SizedBox(height: 4),
                 TextFormField(
                   controller: _vehicleCategoryController,
-                  readOnly: true,
-                  style: TextStyle(color: Colors.grey[700]),
+                  readOnly: !_rcManualEntry,
+                  style: TextStyle(color: _rcManualEntry ? null : Colors.grey[700]),
                   decoration: InputDecoration(
                     labelText: 'Vehicle Category',
                     hintText: 'Car / Bike / Truck',
                     hintStyle: TextStyle(color: Colors.grey[500]),
-                    filled: true,
-                    fillColor: Colors.grey[200],
-                    helperText: 'This field will be fetched from RC',
+                    filled: !_rcManualEntry,
+                    fillColor: _rcManualEntry ? null : Colors.grey[200],
+                    helperText: _rcManualEntry ? 'Type category' : 'This field will be fetched from RC',
                     helperStyle: TextStyle(color: Colors.grey[600], fontSize: 12),
                   ),
                 ),
                 const SizedBox(height: 12),
                 TextFormField(
                   controller: _rcNumberController,
-                  readOnly: true,
-                  style: TextStyle(color: Colors.grey[700]),
+                  readOnly: !_rcManualEntry,
+                  style: TextStyle(color: _rcManualEntry ? null : Colors.grey[700]),
                   decoration: InputDecoration(
                     labelText: 'RC Number',
                     hintStyle: TextStyle(color: Colors.grey[500]),
-                    filled: true,
-                    fillColor: Colors.grey[200],
-                    helperText: 'This field will be fetched from RC',
+                    filled: !_rcManualEntry,
+                    fillColor: _rcManualEntry ? null : Colors.grey[200],
+                    helperText: _rcManualEntry ? 'Enter RC number' : 'This field will be fetched from RC',
                     helperStyle: TextStyle(color: Colors.grey[600], fontSize: 12),
                   ),
                   validator: (value) {
@@ -1431,15 +1445,22 @@ class _AddVehicleSheetState extends State<AddVehicleSheet> {
                 TextFormField(
                   controller: _rcExpiryController,
                   readOnly: true,
-                  style: TextStyle(color: Colors.grey[700]),
+                  style: TextStyle(color: _rcManualEntry ? null : Colors.grey[700]),
                   decoration: InputDecoration(
                     labelText: 'RC Valid Upto',
                     hintStyle: TextStyle(color: Colors.grey[500]),
-                    filled: true,
-                    fillColor: Colors.grey[200],
-                    helperText: 'This field will be fetched from RC',
+                    filled: !_rcManualEntry,
+                    fillColor: _rcManualEntry ? null : Colors.grey[200],
+                    helperText: _rcManualEntry ? 'Tap to pick date' : 'This field will be fetched from RC',
                     helperStyle: TextStyle(color: Colors.grey[600], fontSize: 12),
                   ),
+                  onTap: _rcManualEntry
+                      ? () => _pickDate(
+                            controller: _rcExpiryController,
+                            onSelected: (d) => _rcExpiryDate = d,
+                            initialDate: _rcExpiryDate,
+                          )
+                      : null,
                   validator: (value) {
                     if ((value ?? '').isEmpty) {
                       return 'Select RC expiry date';
@@ -1455,28 +1476,28 @@ class _AddVehicleSheetState extends State<AddVehicleSheet> {
                 const SizedBox(height: 12),
                 TextFormField(
                   controller: _insuranceCompanyController,
-                  readOnly: true,
-                  style: TextStyle(color: Colors.grey[700]),
+                  readOnly: !_rcManualEntry,
+                  style: TextStyle(color: _rcManualEntry ? null : Colors.grey[700]),
                   decoration: InputDecoration(
                     labelText: 'Insurance Company',
                     hintStyle: TextStyle(color: Colors.grey[500]),
-                    filled: true,
-                    fillColor: Colors.grey[200],
-                    helperText: 'This field will be fetched from RC',
+                    filled: !_rcManualEntry,
+                    fillColor: _rcManualEntry ? null : Colors.grey[200],
+                    helperText: _rcManualEntry ? 'Optional if not applicable' : 'This field will be fetched from RC',
                     helperStyle: TextStyle(color: Colors.grey[600], fontSize: 12),
                   ),
                 ),
                 const SizedBox(height: 12),
                 TextFormField(
                   controller: _insurancePolicyController,
-                  readOnly: true,
-                  style: TextStyle(color: Colors.grey[700]),
+                  readOnly: !_rcManualEntry,
+                  style: TextStyle(color: _rcManualEntry ? null : Colors.grey[700]),
                   decoration: InputDecoration(
                     labelText: 'Insurance Policy Number',
                     hintStyle: TextStyle(color: Colors.grey[500]),
-                    filled: true,
-                    fillColor: Colors.grey[200],
-                    helperText: 'This field will be fetched from RC',
+                    filled: !_rcManualEntry,
+                    fillColor: _rcManualEntry ? null : Colors.grey[200],
+                    helperText: _rcManualEntry ? 'Optional if not applicable' : 'This field will be fetched from RC',
                     helperStyle: TextStyle(color: Colors.grey[600], fontSize: 12),
                   ),
                 ),
@@ -1484,16 +1505,24 @@ class _AddVehicleSheetState extends State<AddVehicleSheet> {
                 TextFormField(
                   controller: _insuranceValidController,
                   readOnly: true,
-                  style: TextStyle(color: Colors.grey[700]),
+                  style: TextStyle(color: _rcManualEntry ? null : Colors.grey[700]),
                   decoration: InputDecoration(
                     labelText: 'Insurance Valid Upto',
                     hintStyle: TextStyle(color: Colors.grey[500]),
-                    filled: true,
-                    fillColor: Colors.grey[200],
-                    helperText: 'This field will be fetched from RC',
+                    filled: !_rcManualEntry,
+                    fillColor: _rcManualEntry ? null : Colors.grey[200],
+                    helperText: _rcManualEntry ? 'Tap to pick date' : 'This field will be fetched from RC',
                     helperStyle: TextStyle(color: Colors.grey[600], fontSize: 12),
                   ),
+                  onTap: _rcManualEntry
+                      ? () => _pickDate(
+                            controller: _insuranceValidController,
+                            onSelected: (d) => _insuranceExpiryDate = d,
+                            initialDate: _insuranceExpiryDate,
+                          )
+                      : null,
                   validator: (value) {
+                    if (_rcManualEntry) return null;
                     if ((value ?? '').isEmpty) {
                       return 'Select insurance expiry date';
                     }
@@ -1508,14 +1537,14 @@ class _AddVehicleSheetState extends State<AddVehicleSheet> {
                 const SizedBox(height: 12),
                 TextFormField(
                   controller: _ownerNameController,
-                  readOnly: true,
-                  style: TextStyle(color: Colors.grey[700]),
+                  readOnly: !_rcManualEntry,
+                  style: TextStyle(color: _rcManualEntry ? null : Colors.grey[700]),
                   decoration: InputDecoration(
                     labelText: 'Owner Name',
                     hintStyle: TextStyle(color: Colors.grey[500]),
-                    filled: true,
-                    fillColor: Colors.grey[200],
-                    helperText: 'This field will be fetched from RC',
+                    filled: !_rcManualEntry,
+                    fillColor: _rcManualEntry ? null : Colors.grey[200],
+                    helperText: _rcManualEntry ? 'Enter owner name' : 'This field will be fetched from RC',
                     helperStyle: TextStyle(color: Colors.grey[600], fontSize: 12),
                   ),
                   validator: (value) {
@@ -1526,6 +1555,19 @@ class _AddVehicleSheetState extends State<AddVehicleSheet> {
                   },
                 ),
                 const SizedBox(height: 12),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  visualDensity: VisualDensity.compact,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  title: Text(
+                    'Enter driver / DL details manually',
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                  value: _dlManualEntry,
+                  onChanged: (v) => setState(() => _dlManualEntry = v ?? false),
+                ),
+                const SizedBox(height: 4),
                 Row(
                   children: [
                     Expanded(
@@ -1580,7 +1622,7 @@ class _AddVehicleSheetState extends State<AddVehicleSheet> {
                     SizedBox(
                       height: 48,
                       child: FilledButton.tonalIcon(
-                        onPressed: _isFetchingDl ? null : _fetchDlDetails,
+                        onPressed: (_isFetchingDl || _dlManualEntry) ? null : _fetchDlDetails,
                         icon: _isFetchingDl ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.search),
                         label: const Text('Fetch DL'),
                       ),
@@ -1590,14 +1632,14 @@ class _AddVehicleSheetState extends State<AddVehicleSheet> {
                 const SizedBox(height: 12),
                 TextFormField(
                   controller: _driverNameController,
-                  readOnly: true,
-                  style: TextStyle(color: Colors.grey[700]),
+                  readOnly: !_dlManualEntry,
+                  style: TextStyle(color: _dlManualEntry ? null : Colors.grey[700]),
                   decoration: InputDecoration(
                     labelText: 'Driver Name',
                     hintStyle: TextStyle(color: Colors.grey[500]),
-                    filled: true,
-                    fillColor: Colors.grey[200],
-                    helperText: 'This field will be fetched from DL',
+                    filled: !_dlManualEntry,
+                    fillColor: _dlManualEntry ? null : Colors.grey[200],
+                    helperText: _dlManualEntry ? 'Enter driver name' : 'This field will be fetched from DL',
                     helperStyle: TextStyle(color: Colors.grey[600], fontSize: 12),
                   ),
                   validator: (value) {
@@ -1611,15 +1653,22 @@ class _AddVehicleSheetState extends State<AddVehicleSheet> {
                 TextFormField(
                   controller: _dlExpiryController,
                   readOnly: true,
-                  style: TextStyle(color: Colors.grey[700]),
+                  style: TextStyle(color: _dlManualEntry ? null : Colors.grey[700]),
                   decoration: InputDecoration(
                     labelText: 'DL Valid Upto',
                     hintStyle: TextStyle(color: Colors.grey[500]),
-                    filled: true,
-                    fillColor: Colors.grey[200],
-                    helperText: 'This field will be fetched from DL',
+                    filled: !_dlManualEntry,
+                    fillColor: _dlManualEntry ? null : Colors.grey[200],
+                    helperText: _dlManualEntry ? 'Tap to pick date' : 'This field will be fetched from DL',
                     helperStyle: TextStyle(color: Colors.grey[600], fontSize: 12),
                   ),
+                  onTap: _dlManualEntry
+                      ? () => _pickDate(
+                            controller: _dlExpiryController,
+                            onSelected: (d) => _dlExpiryDate = d,
+                            initialDate: _dlExpiryDate,
+                          )
+                      : null,
                   validator: (value) {
                     if ((value ?? '').isEmpty) {
                       return 'DL expiry date is required';

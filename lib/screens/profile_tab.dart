@@ -1430,7 +1430,6 @@ class _ThreePhotoUploadSectionState extends State<_ThreePhotoUploadSection> {
     required IconData icon,
     File? photo,
     String? existingPhoto,
-    required bool allPhotosUploaded,
   }) {
     // Determine if photo exists (either newly selected or from database)
     final hasPhoto = photo != null || (existingPhoto != null && existingPhoto.isNotEmpty);
@@ -1517,7 +1516,7 @@ class _ThreePhotoUploadSectionState extends State<_ThreePhotoUploadSection> {
           ),
           const SizedBox(height: 12),
           GestureDetector(
-            onTap: allPhotosUploaded ? null : () => _pickPhoto(type),
+            onTap: _isUploading ? null : () => _pickPhoto(type),
             child: Container(
               height: 120,
               width: double.infinity,
@@ -1542,8 +1541,7 @@ class _ThreePhotoUploadSectionState extends State<_ThreePhotoUploadSection> {
                                   ? _buildExistingPhotoImage(existingPhoto)
                                   : _buildPlaceholder(),
                         ),
-                        // Only show edit icon if not all three photos are uploaded
-                        if (!allPhotosUploaded)
+                        if (hasPhoto && !_isUploading)
                           Positioned(
                             top: 4,
                             right: 4,
@@ -1641,11 +1639,6 @@ class _ThreePhotoUploadSectionState extends State<_ThreePhotoUploadSection> {
       );
     }
     
-    // Check if all three photos are uploaded (from database)
-    final allPhotosUploaded = (_existingFrontPhoto != null && _existingFrontPhoto!.isNotEmpty) &&
-                              (_existingLeftPhoto != null && _existingLeftPhoto!.isNotEmpty) &&
-                              (_existingRightPhoto != null && _existingRightPhoto!.isNotEmpty);
-    
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1665,7 +1658,7 @@ class _ThreePhotoUploadSectionState extends State<_ThreePhotoUploadSection> {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Upload three photos for better face recognition accuracy',
+                  'Upload three photos for better face recognition accuracy. Tap any slot to change or replace a photo anytime.',
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: Theme.of(context).colorScheme.onSurfaceVariant,
                       ),
@@ -1682,7 +1675,6 @@ class _ThreePhotoUploadSectionState extends State<_ThreePhotoUploadSection> {
           icon: Icons.face,
           photo: _frontPhoto,
           existingPhoto: _existingFrontPhoto,
-          allPhotosUploaded: allPhotosUploaded,
         ),
         const SizedBox(height: 12),
         _buildPhotoSlot(
@@ -1692,7 +1684,6 @@ class _ThreePhotoUploadSectionState extends State<_ThreePhotoUploadSection> {
           icon: Icons.arrow_back_ios,
           photo: _leftPhoto,
           existingPhoto: _existingLeftPhoto,
-          allPhotosUploaded: allPhotosUploaded,
         ),
         const SizedBox(height: 12),
         _buildPhotoSlot(
@@ -1702,14 +1693,13 @@ class _ThreePhotoUploadSectionState extends State<_ThreePhotoUploadSection> {
           icon: Icons.arrow_forward_ios,
           photo: _rightPhoto,
           existingPhoto: _existingRightPhoto,
-          allPhotosUploaded: allPhotosUploaded,
         ),
         const SizedBox(height: 16),
         SizedBox(
           width: double.infinity,
           child: ElevatedButton.icon(
             onPressed: (_isUploading || (_frontPhoto == null && _leftPhoto == null && _rightPhoto == null))
-                ? null 
+                ? null
                 : _uploadPhotos,
             icon: _isUploading
                 ? const SizedBox(

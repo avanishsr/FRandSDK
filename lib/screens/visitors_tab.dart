@@ -16,6 +16,28 @@ import '../config/api_config.dart';
 
 final DateFormat _visitorDateFormat = DateFormat('dd MMM yyyy');
 
+/// Designations allowed to register new visitor passes (matched uppercase).
+const Set<String> _kVisitorPassAllowedDesignations = {
+  'ACCOUNTS OFFICER',
+  'ADDITIONAL PERSONAL SECRETARY',
+  'ADMINISTRATIVE OFFICER',
+  'ASSISTANT ENGINEER',
+  'ASSISTANT SECRETARY',
+  'CHEMIST',
+  'CHIEF ACCOUNTS OFFICER',
+  'CHIEF ENGINEER',
+  'DEPUTY CHIEF ENGINEER',
+  'EXECUTIVE ENGINEER',
+  'JOINT DIRECTOR PERSONNEL',
+  'PERSONNEL OFFICER',
+  'SENIOR ACCOUNTS OFFICER',
+  'SENIOR CHEMIST',
+  'SUPERINTENDING ENGINEER',
+};
+
+const String _kVisitorPassDeniedMessage =
+    'You do not have the permission to initiate visitors pass. Please contact admin.';
+
 class VisitorsTab extends StatefulWidget {
   const VisitorsTab({super.key});
 
@@ -34,6 +56,8 @@ class _VisitorsTabState extends State<VisitorsTab> {
   String? _errorMessage;
   String _activeTab = 'today';
   String? _currentRole;
+  bool _visitorPassPermissionResolved = false;
+  bool _canInitiateVisitorPass = false;
 
   @override
   void initState() {
@@ -41,6 +65,56 @@ class _VisitorsTabState extends State<VisitorsTab> {
     _loadVisitors();
     _loadEmployees();
     _loadCurrentRole();
+    _loadVisitorPassPermission();
+  }
+
+  Future<void> _loadVisitorPassPermission() async {
+    try {
+      final authService = AuthService();
+      final userData = await authService.getUserData();
+      final employeeId = userData?['user_reference_id']?.toString() ??
+          userData?['userReferenceId']?.toString() ??
+          userData?['userEmpId']?.toString();
+
+      if (employeeId == null || employeeId.isEmpty) {
+        if (!mounted) return;
+        setState(() {
+          _visitorPassPermissionResolved = true;
+          _canInitiateVisitorPass = false;
+        });
+        return;
+      }
+
+      final details = await _employeeService.getEmployeeDetails(employeeId);
+      String? desigName = details['designation_name']?.toString();
+      if (desigName == null || desigName.trim().isEmpty) {
+        if (details['designation_id'] != null) {
+          desigName = await _employeeService.getDesignationName(details['designation_id'].toString());
+        }
+      }
+
+      final normalized = (desigName ?? '').trim().toUpperCase();
+      final allowed =
+          normalized.isNotEmpty && _kVisitorPassAllowedDesignations.contains(normalized);
+
+      if (!mounted) return;
+      setState(() {
+        _visitorPassPermissionResolved = true;
+        _canInitiateVisitorPass = allowed;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _visitorPassPermissionResolved = true;
+        _canInitiateVisitorPass = false;
+      });
+    }
+  }
+
+  void _showVisitorPassDenied() {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text(_kVisitorPassDeniedMessage)),
+    );
   }
 
   Future<void> _loadCurrentRole() async {
@@ -277,7 +351,15 @@ class _VisitorsTabState extends State<VisitorsTab> {
             right: 16,
             child: FloatingActionButton.extended(
               heroTag: "visitor_fab",
-              onPressed: _openAddVisitorSheet,
+              onPressed: !_visitorPassPermissionResolved
+                  ? null
+                  : (_canInitiateVisitorPass ? _openAddVisitorSheet : _showVisitorPassDenied),
+              backgroundColor: _visitorPassPermissionResolved && !_canInitiateVisitorPass
+                  ? Colors.grey
+                  : null,
+              foregroundColor: _visitorPassPermissionResolved && !_canInitiateVisitorPass
+                  ? Colors.white70
+                  : null,
               icon: const Icon(Icons.add),
               label: const Text('Create Visitor Pass'),
             ),
@@ -451,7 +533,17 @@ class _VisitorsTabState extends State<VisitorsTab> {
           if (!showNoMatch) ...[
             const SizedBox(height: 20),
             FilledButton.icon(
-              onPressed: _openAddVisitorSheet,
+              onPressed: !_visitorPassPermissionResolved
+                  ? null
+                  : (_canInitiateVisitorPass ? _openAddVisitorSheet : _showVisitorPassDenied),
+              style: FilledButton.styleFrom(
+                backgroundColor: _visitorPassPermissionResolved && !_canInitiateVisitorPass
+                    ? Colors.grey
+                    : null,
+                foregroundColor: _visitorPassPermissionResolved && !_canInitiateVisitorPass
+                    ? Colors.white
+                    : null,
+              ),
               icon: const Icon(Icons.add),
               label: const Text('Create Visitor Pass'),
             ),
@@ -462,6 +554,13 @@ class _VisitorsTabState extends State<VisitorsTab> {
   }
 
   Future<void> _openAddVisitorSheet() async {
+    if (!_visitorPassPermissionResolved || !_canInitiateVisitorPass) {
+      if (_visitorPassPermissionResolved && !_canInitiateVisitorPass) {
+        _showVisitorPassDenied();
+      }
+      return;
+    }
+
     final added = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
