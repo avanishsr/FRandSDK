@@ -199,7 +199,11 @@ class _VisitorsTabState extends State<VisitorsTab> {
       if (!mounted) return;
       setState(() {
         _isLoading = false;
-        _errorMessage = 'Error loading visitors: ${e.toString()}';
+        final raw = e.toString();
+        final sanitized = raw.contains('Unable to connect to server')
+            ? 'Check your internet connection and try again.'
+            : raw.replaceAll(RegExp(r'http[s]?://[^\s]+'), '').trim();
+        _errorMessage = 'Error loading visitors: $sanitized';
       });
     }
   }

@@ -67,7 +67,7 @@ class VisitorService {
       if (e.toString().contains('Session expired')) {
         rethrow;
       }
-      throw Exception('Error fetching visitors: $e');
+      throw AppErrorHandler.normalize(e, context: 'Error fetching visitors');
     }
   }
 
@@ -111,7 +111,7 @@ class VisitorService {
       if (e.toString().contains('Session expired')) {
         rethrow;
       }
-      throw Exception('Error fetching visitor: $e');
+      throw AppErrorHandler.normalize(e, context: 'Error fetching visitor');
     }
   }
 
@@ -255,7 +255,7 @@ class VisitorService {
       if (e.toString().contains('Session expired')) {
         rethrow;
       }
-      throw Exception('Error creating appointment: $e');
+      throw AppErrorHandler.normalize(e, context: 'Error creating appointment');
     }
   }
 
@@ -365,7 +365,7 @@ class VisitorService {
       if (e.toString().contains('Session expired')) {
         rethrow;
       }
-      throw Exception('Error creating visitor: $e');
+      throw AppErrorHandler.normalize(e, context: 'Error creating visitor');
     }
   }
 
@@ -496,7 +496,7 @@ class VisitorService {
       if (e.toString().contains('Session expired')) {
         rethrow;
       }
-      throw Exception('Error updating visitor: $e');
+      throw AppErrorHandler.normalize(e, context: 'Error updating visitor');
     }
   }
 
@@ -531,7 +531,7 @@ class VisitorService {
       if (e.toString().contains('Session expired')) {
         rethrow;
       }
-      throw Exception('Error deleting appointment: $e');
+      throw AppErrorHandler.normalize(e, context: 'Error deleting appointment');
     }
   }
 
@@ -580,7 +580,7 @@ class VisitorService {
       if (e.toString().contains('Session expired')) {
         rethrow;
       }
-      throw Exception('Error updating visitor status: $e');
+      throw AppErrorHandler.normalize(e, context: 'Error updating visitor status');
     }
   }
 
@@ -625,7 +625,7 @@ class VisitorService {
       
       await updateVisitorStatus(statusData);
     } catch (e) {
-      throw Exception('Error approving visitor: $e');
+      throw AppErrorHandler.normalize(e, context: 'Error approving visitor');
     }
   }
 
@@ -670,7 +670,7 @@ class VisitorService {
       
       await updateVisitorStatus(statusData);
     } catch (e) {
-      throw Exception('Error rejecting visitor: $e');
+      throw AppErrorHandler.normalize(e, context: 'Error rejecting visitor');
     }
   }
 
@@ -746,7 +746,7 @@ class VisitorService {
         throw Exception('Failed to download visitor pass: ${response.statusCode}');
       }
     } catch (e) {
-      throw Exception('Error downloading visitor pass: $e');
+      throw AppErrorHandler.normalize(e, context: 'Error downloading visitor pass');
     }
   }
 }
