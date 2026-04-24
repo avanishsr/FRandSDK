@@ -1,12 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
-import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import '../config/api_config.dart';
 import 'auth_headers.dart';
 import 'auth_service.dart';
-import '../main.dart';
+import '../core/app_error_handler.dart';
+import '../core/app_exception.dart';
 
 class DuplicateVisitorException implements Exception {
   final Map<String, dynamic> visitor;
@@ -47,8 +47,8 @@ class VisitorService {
         }
         return [];
       } else if (response.statusCode == 401) {
-        await _handleUnauthorized();
-        throw Exception('Session expired. Please login again.');
+        await AppErrorHandler.handleUnauthorized();
+        throw AppException.unauthorized();
       } else {
         String errorMessage = 'Failed to load visitors: ${response.statusCode}';
         try {
@@ -89,8 +89,8 @@ class VisitorService {
         }
         throw Exception('Invalid response format: expected Map, got ${data.runtimeType}');
       } else if (response.statusCode == 401) {
-        await _handleUnauthorized();
-        throw Exception('Session expired. Please login again.');
+        await AppErrorHandler.handleUnauthorized();
+        throw AppException.unauthorized();
       } else if (response.statusCode == 404) {
         throw Exception('Visitor not found');
       } else {
@@ -231,8 +231,8 @@ class VisitorService {
         }
         throw Exception('Unexpected response format: ${response.body}');
       } else if (response.statusCode == 401) {
-        await _handleUnauthorized();
-        throw Exception('Session expired. Please login again.');
+        await AppErrorHandler.handleUnauthorized();
+        throw AppException.unauthorized();
       } else {
         String errorMessage =
             'Failed to create appointment: ${response.statusCode}';
@@ -330,8 +330,8 @@ class VisitorService {
         
         return createdVisitor;
       } else if (response.statusCode == 401) {
-        await _handleUnauthorized();
-        throw Exception('Session expired. Please login again.');
+        await AppErrorHandler.handleUnauthorized();
+        throw AppException.unauthorized();
       } else {
         String errorMessage = 'Failed to create visitor: ${response.statusCode}';
         Map<String, dynamic>? duplicateVisitor;
@@ -473,8 +473,8 @@ class VisitorService {
         // Fallback to raw data
         return Map<String, dynamic>.from(data);
       } else if (response.statusCode == 401) {
-        await _handleUnauthorized();
-        throw Exception('Session expired. Please login again.');
+        await AppErrorHandler.handleUnauthorized();
+        throw AppException.unauthorized();
       } else {
         String errorMessage = 'Failed to update visitor: ${response.statusCode}';
         try {
@@ -509,8 +509,8 @@ class VisitorService {
       if (response.statusCode == 200 || response.statusCode == 204) {
         return;
       } else if (response.statusCode == 401) {
-        await _handleUnauthorized();
-        throw Exception('Session expired. Please login again.');
+        await AppErrorHandler.handleUnauthorized();
+        throw AppException.unauthorized();
       } else if (response.statusCode == 404) {
         throw Exception('Appointment not found');
       } else {
@@ -560,8 +560,8 @@ class VisitorService {
       if (response.statusCode == 200 || response.statusCode == 204) {
         return;
       } else if (response.statusCode == 401) {
-        await _handleUnauthorized();
-        throw Exception('Session expired. Please login again.');
+        await AppErrorHandler.handleUnauthorized();
+        throw AppException.unauthorized();
       } else {
         String errorMessage = 'Failed to update visitor status: ${response.statusCode}';
         try {
@@ -677,18 +677,6 @@ class VisitorService {
   /// Expose current role info so UI can adjust available actions.
   Future<String> getCurrentRole() => _getCurrentRole();
 
-  static Future<void> _handleUnauthorized() async {
-    final authService = AuthService();
-    await authService.logout();
-    
-    if (navigatorKey.currentContext != null) {
-      Navigator.of(navigatorKey.currentContext!).pushAndRemoveUntil(
-        MaterialPageRoute(builder: (_) => const LoginPage()),
-        (route) => false,
-      );
-    }
-  }
-
   Future<String> _getCurrentRole() async {
     final authService = AuthService();
     final storedRole = await authService.getSelectedRole();
@@ -752,8 +740,8 @@ class VisitorService {
 
         return filePath;
       } else if (response.statusCode == 401) {
-        await _handleUnauthorized();
-        throw Exception('Session expired. Please login again.');
+        await AppErrorHandler.handleUnauthorized();
+        throw AppException.unauthorized();
       } else {
         throw Exception('Failed to download visitor pass: ${response.statusCode}');
       }

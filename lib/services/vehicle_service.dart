@@ -1,12 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
-import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import '../config/api_config.dart';
 import 'auth_headers.dart';
 import 'auth_service.dart';
-import '../main.dart';
+import '../core/app_error_handler.dart';
+import '../core/app_exception.dart';
 
 class VehicleService {
   Future<List<Map<String, dynamic>>> getVehicles() async {
@@ -24,12 +24,12 @@ class VehicleService {
         }
         return [];
       } else if (response.statusCode == 401) {
-        await _handleUnauthorized();
-        throw Exception('Session expired. Please login again.');
+        await AppErrorHandler.handleUnauthorized();
+        throw AppException.unauthorized();
       }
       throw Exception('Failed to load vehicles: ${response.statusCode}');
     } catch (e) {
-      throw Exception('Error fetching vehicles: $e');
+      throw AppErrorHandler.normalize(e, context: 'Error fetching vehicles');
     }
   }
 
@@ -47,12 +47,12 @@ class VehicleService {
         }
         throw Exception('Invalid response format');
       } else if (response.statusCode == 401) {
-        await _handleUnauthorized();
-        throw Exception('Session expired. Please login again.');
+        await AppErrorHandler.handleUnauthorized();
+        throw AppException.unauthorized();
       }
       throw Exception('Failed to load vehicle: ${response.statusCode}');
     } catch (e) {
-      throw Exception('Error fetching vehicle: $e');
+      throw AppErrorHandler.normalize(e, context: 'Error fetching vehicle');
     }
   }
 
@@ -67,12 +67,12 @@ class VehicleService {
         final data = jsonDecode(response.body);
         return Map<String, dynamic>.from(data);
       } else if (response.statusCode == 401) {
-        await _handleUnauthorized();
-        throw Exception('Session expired. Please login again.');
+        await AppErrorHandler.handleUnauthorized();
+        throw AppException.unauthorized();
       }
       throw Exception('Failed to fetch RC details: ${response.statusCode}');
     } catch (e) {
-      throw Exception('Error fetching RC details: $e');
+      throw AppErrorHandler.normalize(e, context: 'Error fetching RC details');
     }
   }
 
@@ -87,12 +87,12 @@ class VehicleService {
         final data = jsonDecode(response.body);
         return Map<String, dynamic>.from(data);
       } else if (response.statusCode == 401) {
-        await _handleUnauthorized();
-        throw Exception('Session expired. Please login again.');
+        await AppErrorHandler.handleUnauthorized();
+        throw AppException.unauthorized();
       }
       throw Exception('Failed to fetch DL details: ${response.statusCode}');
     } catch (e) {
-      throw Exception('Error fetching DL details: $e');
+      throw AppErrorHandler.normalize(e, context: 'Error fetching DL details');
     }
   }
 
@@ -176,8 +176,8 @@ class VehicleService {
         }
         return Map<String, dynamic>.from(data);
       } else if (response.statusCode == 401) {
-        await _handleUnauthorized();
-        throw Exception('Session expired. Please login again.');
+        await AppErrorHandler.handleUnauthorized();
+        throw AppException.unauthorized();
       } else {
         // Surface backend error details for easier troubleshooting
         String errorMessage = 'Failed to create vehicle: ${response.statusCode}';
@@ -197,7 +197,7 @@ class VehicleService {
         throw Exception(errorMessage);
       }
     } catch (e) {
-      throw Exception('Error creating vehicle: $e');
+      throw AppErrorHandler.normalize(e, context: 'Error creating vehicle');
     }
   }
 
@@ -215,12 +215,12 @@ class VehicleService {
         }
         return Map<String, dynamic>.from(data);
       } else if (response.statusCode == 401) {
-        await _handleUnauthorized();
-        throw Exception('Session expired. Please login again.');
+        await AppErrorHandler.handleUnauthorized();
+        throw AppException.unauthorized();
       }
       throw Exception('Failed to update vehicle: ${response.statusCode}');
     } catch (e) {
-      throw Exception('Error updating vehicle: $e');
+      throw AppErrorHandler.normalize(e, context: 'Error updating vehicle');
     }
   }
 
@@ -233,12 +233,12 @@ class VehicleService {
       if (response.statusCode == 200 || response.statusCode == 204) {
         return;
       } else if (response.statusCode == 401) {
-        await _handleUnauthorized();
-        throw Exception('Session expired. Please login again.');
+        await AppErrorHandler.handleUnauthorized();
+        throw AppException.unauthorized();
       }
       throw Exception('Failed to delete vehicle: ${response.statusCode}');
     } catch (e) {
-      throw Exception('Error deleting vehicle: $e');
+      throw AppErrorHandler.normalize(e, context: 'Error deleting vehicle');
     }
   }
 
@@ -252,12 +252,12 @@ class VehicleService {
       if (response.statusCode == 200 || response.statusCode == 204) {
         return;
       } else if (response.statusCode == 401) {
-        await _handleUnauthorized();
-        throw Exception('Session expired. Please login again.');
+        await AppErrorHandler.handleUnauthorized();
+        throw AppException.unauthorized();
       }
       throw Exception('Failed to update vehicle status: ${response.statusCode}');
     } catch (e) {
-      throw Exception('Error updating vehicle status: $e');
+      throw AppErrorHandler.normalize(e, context: 'Error updating vehicle status');
     }
   }
 
@@ -271,12 +271,12 @@ class VehicleService {
       if (response.statusCode == 200 || response.statusCode == 204) {
         return;
       } else if (response.statusCode == 401) {
-        await _handleUnauthorized();
-        throw Exception('Session expired. Please login again.');
+        await AppErrorHandler.handleUnauthorized();
+        throw AppException.unauthorized();
       }
       throw Exception('Failed to update vehicle active status: ${response.statusCode}');
     } catch (e) {
-      throw Exception('Error updating vehicle active status: $e');
+      throw AppErrorHandler.normalize(e, context: 'Error updating vehicle active status');
     }
   }
 
@@ -329,26 +329,14 @@ class VehicleService {
 
         return filePath;
       } else if (response.statusCode == 401) {
-        await _handleUnauthorized();
-        throw Exception('Session expired. Please login again.');
+        await AppErrorHandler.handleUnauthorized();
+        throw AppException.unauthorized();
       } else {
         final body = response.body.isNotEmpty ? response.body : 'No response body';
         throw Exception('Failed to download vehicle pass: ${response.statusCode} — $body');
       }
     } catch (e) {
-      throw Exception('Error downloading vehicle pass: $e');
-    }
-  }
-
-  static Future<void> _handleUnauthorized() async {
-    final authService = AuthService();
-    await authService.logout();
-
-    if (navigatorKey.currentContext != null) {
-      Navigator.of(navigatorKey.currentContext!).pushAndRemoveUntil(
-        MaterialPageRoute(builder: (_) => const LoginPage()),
-        (route) => false,
-      );
+      throw AppErrorHandler.normalize(e, context: 'Error downloading vehicle pass');
     }
   }
 

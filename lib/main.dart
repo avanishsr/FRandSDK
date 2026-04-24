@@ -1,5 +1,7 @@
     import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'dart:async';
+import 'dart:ui';
 import 'app_shell.dart';
 import 'services/auth_service.dart';
 import 'services/push_notification_service.dart';
@@ -10,6 +12,20 @@ final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  FlutterError.onError = (FlutterErrorDetails details) {
+    FlutterError.presentError(details);
+    debugPrint('[GlobalError] FlutterError: ${details.exception}');
+    if (details.stack != null) {
+      debugPrint('[GlobalError] Stack: ${details.stack}');
+    }
+  };
+
+  PlatformDispatcher.instance.onError = (error, stack) {
+    debugPrint('[GlobalError] PlatformDispatcher: $error');
+    debugPrint('[GlobalError] Stack: $stack');
+    return true;
+  };
   
   // Initialize services with timeout and error handling to prevent app from hanging
   try {
@@ -62,7 +78,13 @@ void main() async {
   }
   
   // Always run the app, even if services fail to initialize
-  runApp(const MyApp());
+  runZonedGuarded(
+    () => runApp(const MyApp()),
+    (error, stack) {
+      debugPrint('[GlobalError] Uncaught zone error: $error');
+      debugPrint('[GlobalError] Stack: $stack');
+    },
+  );
 }
 
 class MyApp extends StatelessWidget {

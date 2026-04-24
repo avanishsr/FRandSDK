@@ -4,8 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../config/api_config.dart';
 import 'auth_headers.dart';
-import 'auth_service.dart';
-import '../main.dart';
+import '../core/app_error_handler.dart';
+import '../core/app_exception.dart';
 import '../utils/date_utils.dart' as DateUtil;
 import '../utils/api_response_parser.dart';
 import 'package:intl/intl.dart';
@@ -103,8 +103,8 @@ class AttendanceService {
 
         return events;
       } else if (response.statusCode == 401) {
-        await _handleUnauthorized();
-        throw Exception('Session expired. Please login again.');
+        await AppErrorHandler.handleUnauthorized();
+        throw AppException.unauthorized();
       } else {
         throw Exception(ApiResponseParser.extractErrorMessage(response.body, response.statusCode));
       }
@@ -112,7 +112,7 @@ class AttendanceService {
       if (e.toString().contains('Session expired')) {
         rethrow;
       }
-      throw Exception('Error fetching attendance: $e');
+      throw AppErrorHandler.normalize(e, context: 'Error fetching attendance');
     }
   }
 
@@ -187,8 +187,8 @@ class AttendanceService {
           'check_out_time': null,
         };
       } else if (response.statusCode == 401) {
-        await _handleUnauthorized();
-        throw Exception('Session expired. Please login again.');
+        await AppErrorHandler.handleUnauthorized();
+        throw AppException.unauthorized();
       } else {
         throw Exception(ApiResponseParser.extractErrorMessage(response.body, response.statusCode));
       }
@@ -196,7 +196,7 @@ class AttendanceService {
       if (e.toString().contains('Session expired')) {
         rethrow;
       }
-      throw Exception('Error fetching today\'s attendance: $e');
+      throw AppErrorHandler.normalize(e, context: 'Error fetching today\'s attendance');
     }
   }
 
@@ -261,14 +261,17 @@ class AttendanceService {
         debugPrint('Reports API returned no data for this employee/month');
         return <String, dynamic>{};
       } else if (response.statusCode == 401) {
-        await _handleUnauthorized();
-        throw Exception('Session expired. Please login again.');
+        await AppErrorHandler.handleUnauthorized();
+        throw AppException.unauthorized();
       } else {
         throw Exception(
             'Failed to fetch monthly attendance from reports: ${response.statusCode}');
       }
     } catch (e) {
-      throw Exception('Error fetching monthly attendance from reports: $e');
+      throw AppErrorHandler.normalize(
+        e,
+        context: 'Error fetching monthly attendance from reports',
+      );
     }
   }
 
@@ -375,7 +378,7 @@ class AttendanceService {
       if (e.toString().contains('Session expired')) {
         rethrow;
       }
-      throw Exception('Error fetching month summary: $e');
+      throw AppErrorHandler.normalize(e, context: 'Error fetching month summary');
     }
   }
 
@@ -392,7 +395,7 @@ class AttendanceService {
       // For now, we signal unsupported until the selfie flow is integrated.
       throw Exception('Attendance marking requires selfie-based API integration.');
     } catch (e) {
-      throw Exception('Error marking attendance: $e');
+      throw AppErrorHandler.normalize(e, context: 'Error marking attendance');
     }
   }
 
@@ -422,7 +425,7 @@ class AttendanceService {
       }
       throw Exception('Failed to load attendance report: ${response.statusCode}');
     } catch (e) {
-      throw Exception('Error fetching attendance report: $e');
+      throw AppErrorHandler.normalize(e, context: 'Error fetching attendance report');
     }
   }
 
@@ -439,7 +442,7 @@ class AttendanceService {
       }
       throw Exception('Failed to load attendance entries: ${response.statusCode}');
     } catch (e) {
-      throw Exception('Error fetching attendance entries: $e');
+      throw AppErrorHandler.normalize(e, context: 'Error fetching attendance entries');
     }
   }
 
@@ -468,7 +471,7 @@ class AttendanceService {
       }
       // Handle file download - you may want to save it to device storage
     } catch (e) {
-      throw Exception('Error downloading attendance report: $e');
+      throw AppErrorHandler.normalize(e, context: 'Error downloading attendance report');
     }
   }
 
@@ -485,7 +488,7 @@ class AttendanceService {
       }
       throw Exception(ApiResponseParser.extractErrorMessage(response.body, response.statusCode));
     } catch (e) {
-      throw Exception('Error fetching visitor attendance: $e');
+      throw AppErrorHandler.normalize(e, context: 'Error fetching visitor attendance');
     }
   }
 
@@ -502,32 +505,7 @@ class AttendanceService {
       }
       throw Exception(ApiResponseParser.extractErrorMessage(response.body, response.statusCode));
     } catch (e) {
-      throw Exception('Error fetching contract labour attendance: $e');
-    }
-  }
-
-  /// Handle API response
-  Map<String, dynamic> _handleResponse(http.Response response) {
-    if (response.statusCode == 200 || response.statusCode == 201) {
-      try {
-        final data = jsonDecode(response.body);
-        if (data is Map && data['data'] != null) {
-          return Map<String, dynamic>.from(data['data']);
-        }
-        return Map<String, dynamic>.from(data);
-      } catch (e) {
-        // If response is not JSON, return the raw body as error
-        throw Exception('Invalid JSON response: ${response.body}');
-      }
-    } else {
-      // Try to parse error message
-      try {
-        final errorData = jsonDecode(response.body);
-        throw Exception(errorData['message'] ?? 'Failed to mark attendance: ${response.statusCode}');
-      } catch (e) {
-        // If error response is not JSON, show raw body
-        throw Exception('Server error (${response.statusCode}): ${response.body}');
-      }
+      throw AppErrorHandler.normalize(e, context: 'Error fetching contract labour attendance');
     }
   }
 
@@ -537,17 +515,4 @@ class AttendanceService {
     return base64Encode(bytes);
   }
 
-  /// Handle 401 unauthorized errors by logging out and redirecting to login
-  static Future<void> _handleUnauthorized() async {
-    final authService = AuthService();
-    await authService.logout();
-    
-    // Navigate to login page using global navigator key
-    if (navigatorKey.currentContext != null) {
-      Navigator.of(navigatorKey.currentContext!).pushAndRemoveUntil(
-        MaterialPageRoute(builder: (_) => const LoginPage()),
-        (route) => false,
-      );
-    }
-  }
 }

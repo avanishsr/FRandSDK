@@ -6,7 +6,8 @@ import 'package:path_provider/path_provider.dart';
 import '../config/api_config.dart';
 import 'auth_headers.dart';
 import 'auth_service.dart';
-import '../main.dart';
+import '../core/app_error_handler.dart';
+import '../core/app_exception.dart';
 
 class EmployeeService {
   /// Get list of all active employees with department and designation names
@@ -29,8 +30,8 @@ class EmployeeService {
         return [];
       } else if (response.statusCode == 401) {
         // Handle token expiration - logout and redirect to login
-        await _handleUnauthorized();
-        throw Exception('Session expired. Please login again.');
+        await AppErrorHandler.handleUnauthorized();
+        throw AppException.unauthorized();
       } else {
         // Try to parse error message from response
         String errorMessage = 'Failed to load employee list: ${response.statusCode}';
@@ -41,7 +42,7 @@ class EmployeeService {
         throw Exception(errorMessage);
       }
     } catch (e) {
-      throw Exception('Error fetching employee list: $e');
+      throw AppErrorHandler.normalize(e, context: 'Error fetching employee list');
     }
   }
 
@@ -63,13 +64,13 @@ class EmployeeService {
         }
         throw Exception('Invalid response format');
       } else if (response.statusCode == 401) {
-        await _handleUnauthorized();
-        throw Exception('Session expired. Please login again.');
+        await AppErrorHandler.handleUnauthorized();
+        throw AppException.unauthorized();
       } else {
         throw Exception('Failed to load employee details: ${response.statusCode}');
       }
     } catch (e) {
-      throw Exception('Error fetching employee details: $e');
+      throw AppErrorHandler.normalize(e, context: 'Error fetching employee details');
     }
   }
 
@@ -88,13 +89,13 @@ class EmployeeService {
         }
         return [];
       } else if (response.statusCode == 401) {
-        await _handleUnauthorized();
-        throw Exception('Session expired. Please login again.');
+        await AppErrorHandler.handleUnauthorized();
+        throw AppException.unauthorized();
       } else {
         throw Exception('Failed to load departments: ${response.statusCode}');
       }
     } catch (e) {
-      throw Exception('Error fetching departments: $e');
+      throw AppErrorHandler.normalize(e, context: 'Error fetching departments');
     }
   }
 
@@ -113,13 +114,13 @@ class EmployeeService {
         }
         return [];
       } else if (response.statusCode == 401) {
-        await _handleUnauthorized();
-        throw Exception('Session expired. Please login again.');
+        await AppErrorHandler.handleUnauthorized();
+        throw AppException.unauthorized();
       } else {
         throw Exception('Failed to load designations: ${response.statusCode}');
       }
     } catch (e) {
-      throw Exception('Error fetching designations: $e');
+      throw AppErrorHandler.normalize(e, context: 'Error fetching designations');
     }
   }
 
@@ -138,13 +139,13 @@ class EmployeeService {
         }
         return [];
       } else if (response.statusCode == 401) {
-        await _handleUnauthorized();
-        throw Exception('Session expired. Please login again.');
+        await AppErrorHandler.handleUnauthorized();
+        throw AppException.unauthorized();
       } else {
         throw Exception('Failed to load locations: ${response.statusCode}');
       }
     } catch (e) {
-      throw Exception('Error fetching locations: $e');
+      throw AppErrorHandler.normalize(e, context: 'Error fetching locations');
     }
   }
 
@@ -241,7 +242,7 @@ class EmployeeService {
         throw Exception('Failed to create employee: ${response.statusCode}');
       }
     } catch (e) {
-      throw Exception('Error creating employee: $e');
+      throw AppErrorHandler.normalize(e, context: 'Error creating employee');
     }
   }
 
@@ -262,7 +263,7 @@ class EmployeeService {
       }
       throw Exception('Failed to update employee: ${response.statusCode}');
     } catch (e) {
-      throw Exception('Error updating employee: $e');
+      throw AppErrorHandler.normalize(e, context: 'Error updating employee');
     }
   }
 
@@ -277,7 +278,7 @@ class EmployeeService {
         throw Exception('Failed to delete employee: ${response.statusCode}');
       }
     } catch (e) {
-      throw Exception('Error deleting employee: $e');
+      throw AppErrorHandler.normalize(e, context: 'Error deleting employee');
     }
   }
 
@@ -297,7 +298,7 @@ class EmployeeService {
       }
       throw Exception('Failed to load employee profile: ${response.statusCode}');
     } catch (e) {
-      throw Exception('Error fetching employee profile: $e');
+      throw AppErrorHandler.normalize(e, context: 'Error fetching employee profile');
     }
   }
 
@@ -313,21 +314,7 @@ class EmployeeService {
         throw Exception('Failed to update employee status: ${response.statusCode}');
       }
     } catch (e) {
-      throw Exception('Error updating employee status: $e');
-    }
-  }
-
-  /// Handle 401 unauthorized errors by logging out and redirecting to login
-  static Future<void> _handleUnauthorized() async {
-    final authService = AuthService();
-    await authService.logout();
-    
-    // Navigate to login page using global navigator key
-    if (navigatorKey.currentContext != null) {
-      Navigator.of(navigatorKey.currentContext!).pushAndRemoveUntil(
-        MaterialPageRoute(builder: (_) => const LoginPage()),
-        (route) => false,
-      );
+      throw AppErrorHandler.normalize(e, context: 'Error updating employee status');
     }
   }
 
@@ -380,8 +367,8 @@ class EmployeeService {
         }
         return Map<String, dynamic>.from(data);
       } else if (response.statusCode == 401) {
-        await _handleUnauthorized();
-        throw Exception('Session expired. Please login again.');
+        await AppErrorHandler.handleUnauthorized();
+        throw AppException.unauthorized();
       } else {
         String errorMessage = 'Failed to update profile photo: ${response.statusCode}';
         try {
@@ -400,7 +387,7 @@ class EmployeeService {
         throw Exception(errorMessage);
       }
     } catch (e) {
-      throw Exception('Error updating profile photo: $e');
+      throw AppErrorHandler.normalize(e, context: 'Error updating profile photo');
     }
   }
 
@@ -488,8 +475,8 @@ class EmployeeService {
         }
         return Map<String, dynamic>.from(data);
       } else if (response.statusCode == 401) {
-        await _handleUnauthorized();
-        throw Exception('Session expired. Please login again.');
+        await AppErrorHandler.handleUnauthorized();
+        throw AppException.unauthorized();
       } else {
         String errorMessage = 'Failed to upload $photoType selfie: ${response.statusCode}';
         try {
@@ -508,7 +495,7 @@ class EmployeeService {
         throw Exception(errorMessage);
       }
     } catch (e) {
-      throw Exception('Error uploading $photoType selfie: $e');
+      throw AppErrorHandler.normalize(e, context: 'Error uploading $photoType selfie');
     }
   }
 
@@ -589,8 +576,8 @@ class EmployeeService {
         }
         return Map<String, dynamic>.from(data);
       } else if (response.statusCode == 401) {
-        await _handleUnauthorized();
-        throw Exception('Session expired. Please login again.');
+        await AppErrorHandler.handleUnauthorized();
+        throw AppException.unauthorized();
       } else if (response.statusCode == 400 || response.statusCode == 404 || response.statusCode == 409) {
         // Handle client errors (400, 404, 409) - these have meaningful error messages
         String errorMessage = 'Failed to upload selfies: ${response.statusCode}';
@@ -626,7 +613,7 @@ class EmployeeService {
         throw Exception(errorMessage);
       }
     } catch (e) {
-      throw Exception('Error uploading selfies: $e');
+      throw AppErrorHandler.normalize(e, context: 'Error uploading selfies');
     }
   }
 
@@ -710,8 +697,8 @@ class EmployeeService {
         print('Filename: $fileName');
         return filePath;
       } else if (response.statusCode == 401) {
-        await _handleUnauthorized();
-        throw Exception('Session expired. Please login again.');
+        await AppErrorHandler.handleUnauthorized();
+        throw AppException.unauthorized();
       } else {
         final errorBody = response.body.isNotEmpty ? response.body : 'Unknown error';
         print('Error response status: ${response.statusCode}');
@@ -723,7 +710,7 @@ class EmployeeService {
       if (e.toString().contains('Exception:')) {
         rethrow;
       }
-      throw Exception('Error downloading employee ID card: $e');
+      throw AppErrorHandler.normalize(e, context: 'Error downloading employee ID card');
     }
   }
 }
